@@ -10,6 +10,8 @@ Each entry says what changed and the real problem that prompted it. Apps record 
 
 ## [Unreleased]
 
+## [3.6.0] - 2026-12-13
+
 From milestone retros on two apps built from this template (one of them an Electron desktop app), and the release mix-ups around 3.4.2 and 3.5.0.
 
 ### Added
