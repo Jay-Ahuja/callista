@@ -52,7 +52,7 @@ The full manual is **[docs/GUIDE.md](docs/GUIDE.md)**: one-time setup, every com
 |              | `/explain-code <target>`                                 | How something works, and what to check if someone else had written it                                                                                  |
 |              | `/handoff`                                               | Saves the verified state and the next step, so the next session starts instantly                                                                       |
 | **Parallel** | `/parallel-plan`, `/implement-task`, `/review-integrate` | Splits a big feature into 2–3 agents in separate worktrees, then reviews every branch independently and merges them                                    |
-| **Improve**  | `/retro`                                                 | Turns what went wrong into fixes to the environment, and marks the ones every future app needs                                                         |
+| **Improve**  | `/retro`                                                 | Turns what went wrong into fixes, and opens a template PR for the ones every app needs                                                                 |
 |              | `/architecture-review`                                   | The 3–5 structural changes most worth making, ranked by payoff                                                                                         |
 |              | `/template-sync`                                         | Pulls newer template versions into an existing app, keeping your customisations                                                                        |
 | **Ship**     | `/deploy [host]`                                         | Production fixes, a wizard for the account steps only you can do (secrets never pass through the chat), push with approval, live smoke tests           |
@@ -60,7 +60,7 @@ The full manual is **[docs/GUIDE.md](docs/GUIDE.md)**: one-time setup, every com
 ## How it stays trustworthy
 
 - **Checked on real projects.** Every rule here traces back to a real problem found while building an app (see the [CHANGELOG](CHANGELOG.md)). The [Shelf example app](https://github.com/Jay-Ahuja/shelf) shows the whole loop in its git history: bootstrap, builds written test-first, reviewer findings and their fixes, a retro.
-- **The template tests itself.** CI checks every skill's frontmatter, every slash command and file reference, the manifest and the version, plus 48 tests for the git-guard hook and the sync script.
+- **The template tests itself.** CI checks every skill's frontmatter, every slash command and file reference, the manifest and the version, plus 53 tests for the git-guard hook, the sync script and the template PR checkout.
 - **A weekly run against the latest Next.js.** It applies `docs/reference/` to a fresh `create-next-app` and runs everything: checks, build, browser tests twice, live mode and the pre-commit hook. When a framework release breaks something, the badge goes red before your next app does.
 
 ## Scope, honestly

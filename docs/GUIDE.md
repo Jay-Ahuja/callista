@@ -217,7 +217,17 @@ To resume, open a terminal in the project, run `claude`, and type `continue`. Cl
 - fix-up commits, review findings, tests that were wrong
 - anything you had to answer twice
 
-It traces each problem to a cause in the _environment_ (a missing rule, a vague skill step, a test-harness gap) and proposes the exact fix, most severe first. You pick which to apply. Fixes that every future app would need are saved to `docs/retro-for-template.md`, ready to copy into your template repository. That's how the template keeps getting better.
+It traces each problem to a cause in the _environment_ (a missing rule, a vague skill step, a test-harness gap) and proposes the exact fix, most severe first. You pick which to apply. This app's fixes are committed here.
+
+Fixes that every future app would need go to the template, and that's how it keeps getting better. `/retro` writes them to `docs/retro-for-template.md` as the record, then asks whether to open a pull request on the template:
+
+1. It clones your template fresh into a temp folder (your own checkout is never touched), and a separate agent applies the fixes there. That agent follows the template's CONTRIBUTING: it sharpens an existing rule before adding one, writes the CHANGELOG entries, and runs the same checks as CI.
+2. You see what changed and the check results, and nothing is pushed until you say yes.
+3. It opens the PR and writes the PR link into the notes file, so the same fixes are never sent twice.
+
+You review and merge the PR on GitHub, after CI passes. Release when you have a batch, then run `/template-sync` in your apps.
+
+This only works on a template your GitHub account can push to, with the GitHub CLI signed in (`gh auth login`). Otherwise `/retro` says why and keeps the notes file, and you can apply the notes by hand in a session in the template repo.
 
 **`/architecture-review`**, every few milestones, finds where the code is starting to decay:
 

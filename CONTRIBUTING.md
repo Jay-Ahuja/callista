@@ -4,7 +4,7 @@ Thanks for helping improve the template. One rule matters more than the others: 
 
 ## What makes a good change
 
-- **It starts from a real problem.** A command did the wrong thing, a bug slipped past a test or review, or time was lost. `/retro` in your app writes these to `docs/retro-for-template.md`, which is a good place to start.
+- **It starts from a real problem.** A command did the wrong thing, a bug slipped past a test or review, or time was lost. `/retro` in your app writes these to `docs/retro-for-template.md`, and if you can push to the template it opens the pull request itself (`retro/<app>-<date>`), with the evidence for each fix in its description.
 - **The fix is in the environment,** not a reminder to "be more careful": a skill step, a rule, a hook, a check, a reference file.
 - **It's small and specific.** Name the exact file and the exact text.
 
