@@ -1,0 +1,59 @@
+# Publishes a GitHub release when a v* tag is pushed, after checking the tag is right.
+# Template-only: bootstrap deletes this file from new apps (see template.json).
+name: Release
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existing tag (e.g. v3.5.0) whose release notes to (re)write from the CHANGELOG on main"
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Check the tag and write the notes
+        env:
+          TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+          EVENT: ${{ github.event_name }}
+        run: |
+          set -euo pipefail
+          case "$TAG" in v[0-9]*.[0-9]*.[0-9]*) ;; *) echo "::error::'$TAG' isn't a vX.Y.Z tag"; exit 1 ;; esac
+          git rev-parse -q --verify "refs/tags/$TAG" >/dev/null || { echo "::error::tag $TAG doesn't exist"; exit 1; }
+          V="${TAG#v}"
+          if [ "$EVENT" = "push" ]; then
+            # A new tag must point at a commit whose VERSION is the tag.
+            TAGGED="$(git show "$TAG:VERSION" | tr -d '[:space:]')"
+            if [ "$TAGGED" != "$V" ]; then
+              echo "::error::$TAG points at a commit whose VERSION says $TAGGED. Delete the tag, set VERSION and the CHANGELOG heading to $V, commit, and tag that commit."
+              exit 1
+            fi
+            CHANGELOG="$(git show "$TAG:CHANGELOG.md")"
+          else
+            # By hand: notes for an existing tag come from the CHANGELOG on the default branch.
+            CHANGELOG="$(cat CHANGELOG.md)"
+          fi
+          printf '%s\n' "$CHANGELOG" | awk -v h="## [$V]" 'index($0, h) == 1 {p = 1; next} /^## \[/ {p = 0} p' > notes.md
+          if ! grep -q '[^[:space:]]' notes.md; then
+            echo "::error::CHANGELOG.md has no non-empty '## [$V]' section"
+            exit 1
+          fi
+          echo "Release notes for $TAG:"; cat notes.md
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+        run: |
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release edit "$TAG" --notes-file notes.md
+          else
+            gh release create "$TAG" --verify-tag --title "$TAG" --notes-file notes.md
+          fi
