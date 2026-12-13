@@ -30,6 +30,7 @@
     "docs/reference/deploy-wizard.sh",
     "docs/reference/pre-commit/",
     "scripts/template-sync.mjs",
+    "scripts/template-pr.mjs",
     ".claude/LICENSE"
   ],
   "merged": [
