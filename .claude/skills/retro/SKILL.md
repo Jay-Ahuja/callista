@@ -1,6 +1,6 @@
 ---
 name: retro
-description: After a session or milestone, find what slowed the work down or let bugs through, and propose concrete fixes to the environment (Gotchas, rules, skills, settings, test harness), most severe first. Marks which fixes belong in the template repo.
+description: After a session or milestone, find what slowed the work down or let bugs through, and propose concrete fixes to the environment (Gotchas, rules, skills, settings, test harness), most severe first. Applies this app's fixes, and opens a pull request on the template repo for the fixes every app needs.
 argument-hint: "[since <commit or date> — defaults to this session, else the last 20 commits]"
 disable-model-invocation: true
 ---
@@ -56,6 +56,27 @@ Keep it to the fixes that matter: 3–8 is typical. "No changes needed" is a val
 
 ## 4. Apply
 
-Show the list, then **ask** which fixes to apply. Apply the chosen _project_ fixes and commit them: `chore(retro): <summary>`. For _template_ fixes, write them to `docs/retro-for-template.md` (append, dated) so they can be copied into the template repository. A fix marked **both** gets both: applied here, and written down for the template. Don't edit the template from here.
+Show the list, then **ask** which fixes to apply. Apply the chosen _project_ fixes and commit them: `chore(retro): <summary>`. A fix marked **both** is applied here and also goes to the template.
+
+Write the chosen _template_ fixes to `docs/retro-for-template.md` (append a dated section). For each fix: what happened, the evidence, the root cause, the existing rule you checked, and the proposed change. This is the record, and the brief for step 5. Don't edit the template from this app's checkout.
 
 **Record the run** in the **Maintenance** section of docs/progress.md, even when nothing changed: replace this skill's line with the date, the short commit hash, and the milestone it followed. If the section is missing, add it before **Last checked**. That line is how later sessions know when it last ran; they don't remember. Commit it with the retro's fixes.
+
+## 5. Open a pull request on the template
+
+Only when step 4 wrote template fixes. **Ask:** "Open a pull request on the template with these N fixes?" If the user says no, stop: the notes file is the record.
+
+1. **Prepare a checkout:** `node scripts/template-pr.mjs prepare`. It reads the Template line, checks that your GitHub account can push to the template, and clones it fresh into a temp folder on a new branch (your own checkout of the template is never touched). If it prints `"ok":false`, tell the user its message, keep the notes file as the record, and stop: someone else's template, no `gh` login, and a non-GitHub template all end here.
+2. **Hand the work to a fresh agent** (a general-purpose subagent; it starts without this conversation, so give it everything). Its brief:
+   - the checkout's path and branch from step 1, and that it must work only there
+   - this retro's section of `docs/retro-for-template.md`, pasted in full
+   - follow the template's `CONTRIBUTING.md`: sharpen an existing rule before adding one, stay under the word caps, state each rule generally with the incident kept to the CHANGELOG, and add one CHANGELOG entry per fix under `[Unreleased]` (what happened, why the existing rule missed it, what changed)
+   - run the same checks as the template's CI (the steps in `.github/workflows/template-ci.yml`: the template check, the tests, shellcheck and Prettier) there, and fix what they report
+   - commit on the branch with a message naming this app and milestone; **never push**
+   - report: each fix and the file it changed, any fix it skipped and why, and the check results
+
+   Claude Code may ask once for permission to edit files in the temp folder, since it's outside this app.
+
+3. **Show the user the result:** the agent's report, plus `git -C <dir> diff --stat <base>...HEAD`. Offer the full diff. If checks failed or a fix was skipped, say so plainly. Then **ask** before pushing.
+4. **On yes:** `git -C <dir> push -u origin <branch>`, then `gh pr create --repo <repo> --base <base> --head <branch> --title "Retro: <app> <milestone>" --body-file <file>`, with a body listing the fixes, the evidence for each, and the check results. Opening the PR is as far as it goes: merging is the user's call, after reviewing it on GitHub and seeing CI pass.
+5. **Record it:** add `Applied: <PR URL>` under this retro's section in `docs/retro-for-template.md` and commit, so the same fixes are never sent twice. Delete the temp folder.
