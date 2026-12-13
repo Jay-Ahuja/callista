@@ -10,6 +10,39 @@ Each entry says what changed and the real problem that prompted it. Apps record 
 
 ## [Unreleased]
 
+From two milestone retros on an app built from this template, and the release mix-ups around 3.4.2 and 3.5.0.
+
+### Added
+
+- **`npm run screens` (reference `scripts/screens.mjs`), and `/build` step 4 uses it, replacing 3.5.0's committed screenshot spec.** To save screenshots for the reviewer, `/build` wrote a throwaway spec into `e2e/`, ran it and deleted it; to look at a page with other data it hand-started the server on another port with a temp database, and had to put a script in the project root before it could import Playwright. It happened in two milestones running. `npm run screens -- <path> <name> [--seed]` builds if the source changed, starts the app on a free port against a temp database (seeded with `--seed`), saves full-page screenshots at the app's viewports to `test-results/screenshots/<name>-<width>.png`, then stops the server and deletes the database. Bootstrap installs it with the rest of the reference harness, and the weekly harness smoke test runs it.
+- **When the right result looks like nothing happened, change the starting state first** (`.claude/rules/testing.md`). A browser test for "Retry on an item that still fails keeps it failed" passed whether or not Retry did anything: the error shown was the same before and after. The red step couldn't expose it (the button didn't exist yet); the reviewer did. The rule now says to make the starting state differ from the expected end state (a different error, a marker value) whenever the expected result is "unchanged", "still failed" or "skipped".
+- **Test reused code with the state only the new caller brings** (`.claude/rules/testing.md`, under "Failure paths are part of the slice"). Extracting a shared step for a second caller turned "update only if it changed" into "always update". Harmless for the first caller, which never had an existing value; on the second it could overwrite a good one. Tests covered the new caller's happy path only, and the reviewer caught it.
+- **Create test records with helpers in the seed module** (`.claude/rules/testing.md`; the reference `seed.ts` now exports `addBook`). A browser test inserted a record by hand with a made-up file path. When the page started showing that file, the request 404'd, the console-error fixture failed the test, and it cost an e2e cycle; the same inline `INSERT` had been copied into two unit tests. With one helper per main entity, a new required field changes one function.
+- **A release workflow** (`.github/workflows/release.yml`). Pushing a `v*` tag now fails unless `VERSION` in the tagged commit matches the tag and the CHANGELOG has a non-empty section for it, then publishes the release with that section as its notes. Run it by hand with a tag to rewrite an existing release's notes from `main`. Two releases in a row went out wrong by hand: `v3.4.2` tagged a commit whose `VERSION` said 3.5.0 (so `/template-sync --to v3.5.0` failed with "tag not found"), and `v3.5.0` (below) tagged one that said 3.4.3, with no release notes. MAINTAINING.md also checks the tag before you push it.
+
+### Changed
+
+- **The Next step names the exact command to type** (`/handoff`, `/build` step 5, and a new first Workflow bullet in CLAUDE.md). After `/clear` the user typed "continue"; `docs/progress.md` said to run `/build …`, but `/build` is user-only (`disable-model-invocation`), so Claude couldn't start it and the user had to work out the command themselves. The Next step is now written as "Type: `<exact command>`" on its own line, and CLAUDE.md tells Claude to answer "continue" with that command.
+
+## [3.5.0] - 2026-12-11
+
+Tagged on the merge of #5, but that commit's `VERSION` still said 3.4.3 and these entries were still under `[Unreleased]`; this heading and `VERSION` were set afterwards. The tag stays where it is, since apps may already have synced to it. There is no `v3.4.3` tag: its changes reached apps through `v3.5.0`.
+
+From a retro on an app built from this template (a React + Vite SPA with IndexedDB), after its first milestone.
+
+### Added
+
+- **When the behaviour is a library's, use a control** (`.claude/rules/testing.md`). A "wrong stroke isn't kept" e2e check went through two versions, both built on a guess about how a drawing library renders strokes, and the second passed for a correct stroke too. "Break the key line" can't help when the behaviour lives in a library: there is no line of yours to break. The rule now says to put the contrasting case in the same test and assert on what the user sees, not on the library's DOM.
+- **Error states need a way forward** (`.claude/rules/frontend.md`). A failed save showed a message but offered no way to save the user's work again; the reviewer flagged it as a should-fix. An error state now offers retry, skip or go back, keeps what the user already did, and a retry needs a test where the second try succeeds.
+- **Test hooks on `window` must be awaited** (`/bootstrap-project`, testing setup). The app's e2e fixture called `window.__e2e` right after `page.goto("/")`, but the app installs those hooks after a dynamic `import()`, which can finish after `load`: tests failed intermittently in about 250 ms with "window.__e2e missing" (seen with `--repeat-each=4`). The reference harness is Next.js only, so bootstrap's guidance for client-side-database apps now says to `page.waitForFunction` for the hooks before every call, also after a reload, and to turn a timeout into an "is this an e2e build?" error.
+- **A React Gotcha: e2e never runs StrictMode** (`/bootstrap-project`, framework docs). The e2e build is a production build, so effect cleanup around an imperative library is never double-mounted in tests. Bootstrap now adds a Gotcha telling the builder to check such code once on the dev server.
+
+### Changed
+
+- **Restore a deliberate break safely** (`.claude/rules/testing.md`). A guard was broken on purpose to prove its test could fail, and `git checkout --` silently did nothing because the file was untracked. The rule now says to break with a marker (`BROKEN`), restore by reversing that edit, and check the marker count is 0.
+- **`/build` step 4: screenshots come from a committed spec.** Screenshots taken with a throwaway spec couldn't be regenerated by the reviewer. They now come from a committed `e2e/screenshots.spec.ts` that also asserts the layout fits each viewport.
+- **`/build` step 5: departures from the spec go in the spec.** A data-shape change (nested state instead of the spec's flat fields) was recorded only under architecture.md's Decisions until the reviewer asked. Anything built differently from the spec (data shape, flow, copy) now goes in the spec's Decision log and its text too.
+
 ## [3.4.3] - 2026-12-05
 
 From a second retro on the same app, after a milestone and its first real end-to-end run against the live third-party services.
