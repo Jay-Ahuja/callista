@@ -52,6 +52,8 @@ Mark each fix as either:
 
 Keep it to the fixes that matter: 3–8 is typical. "No changes needed" is a valid result.
 
+**For a rule, sharpen before you add.** Long rule files get followed less reliably, so first look for an existing rule that should have caught it, and change that one: widen its scope, add the example that was missing, or merge it with a neighbour that says the same thing from another side. Add a new rule only when no existing one is about the same failure. For a _template_ rule, say which existing rule you checked. The template caps each rules file and CLAUDE.md (`scripts/template/check.mjs`), and a fix that would pass the cap means merging first.
+
 ## 4. Apply
 
 Show the list, then **ask** which fixes to apply. Apply the chosen _project_ fixes and commit them: `chore(retro): <summary>`. For _template_ fixes, write them to `docs/retro-for-template.md` (append, dated) so they can be copied into the template repository. A fix marked **both** gets both: applied here, and written down for the template. Don't edit the template from here.
