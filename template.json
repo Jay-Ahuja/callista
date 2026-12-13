@@ -9,6 +9,7 @@
     "template.json",
     ".github/workflows/template-ci.yml",
     ".github/workflows/harness-smoke.yml",
+    ".github/workflows/release.yml",
     ".github/ISSUE_TEMPLATE/",
     ".github/pull_request_template.md",
     "tests/template/",

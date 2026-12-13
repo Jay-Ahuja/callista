@@ -10,6 +10,14 @@ Each entry says what changed and the real problem that prompted it. Apps record 
 
 ## [Unreleased]
 
+### Added
+
+- **A release workflow** (`.github/workflows/release.yml`). Pushing a `v*` tag now fails unless `VERSION` in the tagged commit matches the tag and the CHANGELOG has a non-empty section for it, then publishes the release with that section as its notes. Run it by hand with a tag to rewrite an existing release's notes from `main`. Two releases in a row went out wrong by hand: `v3.4.2` tagged a commit whose `VERSION` said 3.5.0, and `v3.5.0` (below) tagged one that said 3.4.3, with no release notes.
+
+## [3.5.0] - 2026-12-11
+
+Tagged on the merge of #5, but that commit's `VERSION` still said 3.4.3 and these entries were still under `[Unreleased]`; this heading and `VERSION` were set afterwards. The tag stays where it is, since apps may already have synced to it. There is no `v3.4.3` tag: its changes reached apps through `v3.5.0`.
+
 From a retro on an app built from this template (a React + Vite SPA with IndexedDB), after its first milestone.
 
 ### Added
