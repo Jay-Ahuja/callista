@@ -24,14 +24,12 @@ your apps ── /retro ──▶ docs/retro-for-template.md ──▶ template 
    - **major:** an existing app must change something by hand, such as a renamed command, a moved file, or a new required setting
 3. Rename `## [Unreleased]` to `## [X.Y.Z] - YYYY-MM-DD`, add a fresh empty `## [Unreleased]` above it, and set `VERSION` to `X.Y.Z`.
 4. Run the checks (`node scripts/template/check.mjs` and the tests; they confirm VERSION matches the CHANGELOG), then commit with the message `release: vX.Y.Z`.
-5. Tag and publish:
+5. Tag and push. The **Release** workflow does the rest: it fails unless `VERSION` in the tagged commit is `X.Y.Z` and the CHANGELOG has a non-empty `[X.Y.Z]` section, then publishes the release with that section as its notes.
    ```sh
    git tag -a vX.Y.Z -m "vX.Y.Z"
    git push origin main --follow-tags
-   # release notes = this version's CHANGELOG section
-   awk '/^## \[X.Y.Z\]/{p=1;next} /^## \[/{p=0} p' CHANGELOG.md > /tmp/notes.md
-   gh release create vX.Y.Z --title "vX.Y.Z" --notes-file /tmp/notes.md
    ```
+   If the workflow fails, the tag is wrong: delete it (`git push origin :refs/tags/vX.Y.Z`, safe only because no release was published), fix, and tag again. To rewrite an existing release's notes from `main` (after fixing its CHANGELOG section), run the workflow by hand: **Actions → Release → Run workflow**, with the tag.
 
 Tags matter: `/template-sync` uses them to compare versions. Never move or delete a published tag. (GitHub's "Use this template" doesn't copy tags; forks do. That's why the guide recommends forking.)
 
