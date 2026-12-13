@@ -76,6 +76,25 @@ for (const dir of skills) {
 for (const f of files.filter((f) => f.startsWith(".claude/agents/"))) frontmatter(f);
 
 // --- 2. Slash commands mentioned anywhere must exist (built-ins excepted) -------------------
+// Rules are read on every task they match. Each retro tends to add one, and a long file gets followed less reliably,
+// so these caps make a new rule displace or merge with an old one. Words exclude frontmatter.
+const WORD_CAPS = {
+  "CLAUDE.md": 800,
+  ".claude/rules/testing.md": 720,
+  ".claude/rules/frontend.md": 300,
+  ".claude/rules/backend.md": 300,
+};
+for (const [file, cap] of Object.entries(WORD_CAPS)) {
+  if (!exists(file)) continue;
+  const body = fs.readFileSync(path.join(ROOT, file), "utf8").replace(/^---\n[\s\S]*?\n---\n/, "");
+  const words = body.split(/\s+/).filter(Boolean).length;
+  if (words > cap)
+    err(
+      file,
+      `${words} words, over the cap of ${cap}. Merge or sharpen an existing rule instead of adding one (see /retro).`,
+    );
+}
+
 const BUILTIN = new Set([
   "clear",
   "compact",
