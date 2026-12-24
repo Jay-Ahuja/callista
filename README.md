@@ -1,94 +1,209 @@
-# Jay Ahuja Framework
+<h1 align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset=".github/assets/banner-dark.svg">
+    <img alt="Callista" src=".github/assets/banner-light.svg">
+  </picture>
+</h1>
 
-**A complete, tested workflow for building polished apps with Claude Code or Codex, from a one-sentence idea to a live URL.** It plans before it builds, writes the tests first, gets every change independently reviewed, and keeps getting better with each project.
+<p align="center">A workflow for building apps with Claude Code, Codex and Antigravity.</p>
 
-[![Template CI](https://github.com/Jay-Ahuja/jay-ahuja-framework/actions/workflows/template-ci.yml/badge.svg)](https://github.com/Jay-Ahuja/jay-ahuja-framework/actions/workflows/template-ci.yml)
-[![Harness smoke (latest Next.js)](https://github.com/Jay-Ahuja/jay-ahuja-framework/actions/workflows/harness-smoke.yml/badge.svg)](https://github.com/Jay-Ahuja/jay-ahuja-framework/actions/workflows/harness-smoke.yml)
-[![Release](https://img.shields.io/github/v/release/Jay-Ahuja/jay-ahuja-framework)](https://github.com/Jay-Ahuja/jay-ahuja-framework/releases)
-[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+<p align="center">
+  <a href="https://github.com/Jay-Ahuja/callista/actions/workflows/template-ci.yml"><img alt="Template CI" src="https://github.com/Jay-Ahuja/callista/actions/workflows/template-ci.yml/badge.svg"></a>
+  <a href="https://github.com/Jay-Ahuja/callista/actions/workflows/harness-smoke.yml"><img alt="Harness smoke (latest Next.js)" src="https://github.com/Jay-Ahuja/callista/actions/workflows/harness-smoke.yml/badge.svg"></a>
+  <a href="https://github.com/Jay-Ahuja/callista/releases"><img alt="Release" src="https://img.shields.io/github/v/release/Jay-Ahuja/callista"></a>
+  <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-blue.svg"></a>
+</p>
 
-![The project lifecycle: bootstrap once, loop on /build, and let everything else feed it](docs/images/lifecycle.png)
-
-## Why
-
-AI coding agents fail in predictable ways. Each command here exists to stop one of them:
-
-| What goes wrong                               | What stops it                                                                                                                                                                                    |
-| --------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| It builds something other than what you meant | `/interview` questions you until every decision is made, then writes a spec, before any code                                                                                                     |
-| It writes code that looks right but isn't     | `/build` writes the test first and proves it fails; a separate reviewer that never saw the code being written checks every change, and runs the browser tests itself                             |
-| The codebase quietly rots                     | `/architecture-review` every few milestones, and a glossary that keeps names consistent                                                                                                          |
-| The same mistakes keep coming back            | `/retro` turns each problem into a fix to the rules, skills or tests; `/template-sync` brings those fixes to every app                                                                           |
-| It does something destructive                 | Permissions, plus a hook that reads a command the way a shell does (`git -C . push -f`, `(git push -f)` and `bash -c "…"` don't slip through), plus pre-commit checks it's blocked from skipping |
+<p align="center">
+  <a href="#quickstart">Quickstart</a> ·
+  <a href="#how-it-works">How it works</a> ·
+  <a href="#every-command">Commands</a> ·
+  <a href="docs/GUIDE.md">Full guide</a> ·
+  <a href="https://github.com/Jay-Ahuja/hanzi-writer">Example app</a>
+</p>
 
 ## Quickstart
 
-```sh
-# 1. Click "Use this template" on GitHub, then:
-git clone git@github.com:YOU/my-app.git && cd my-app
-claude
+You need Git, Node.js 22 or newer, the [GitHub CLI](https://cli.github.com), and one of the three agents.
 
-# 2. Inside Claude Code:
-/bootstrap-project a reading list where I add books and mark them read
+> [!IMPORTANT]
+> **Using Codex?** When you first open the folder, trust it, then type `/hooks` and approve the git-guard hook. Until you do both, none of the protections are on. [How to check it worked](docs/GUIDE.md#codex-do-this-once-per-project).
+
+1. Click **Use this template** at the top of this page, name your repository and clone it.
+2. Open the folder in your agent and describe your app in a sentence:
+
+   | Agent       | Start it     | Then type                                                                |
+   | ----------- | ------------ | ------------------------------------------------------------------------ |
+   | Claude Code | run `claude` | `/bootstrap-project a reading list where I add books and mark them read` |
+   | Codex       | run `codex`  | `$bootstrap-project a reading list where I add books and mark them read` |
+   | Antigravity | run `agy`    | `/bootstrap-project a reading list where I add books and mark them read` |
+
+3. Answer a few questions and approve the plan. You get a running app with tests, sample data and CI.
+4. Build the first piece: `/build docs/specs/01-my-app-v1.md milestone 1`
+
+The rest of this page writes commands with a `/`. In Codex, type `$` instead.
+
+Planning more than one app? Fork this repository instead of using the template button, because a fork keeps the version tags that upgrades use. The guide covers [setting up your own copy](docs/GUIDE.md#one-time-setup).
+
+## See it work
+
+This happened while building [Hanzi Writer](https://github.com/Jay-Ahuja/hanzi-writer), an app for practising Chinese characters. It's condensed from the commit history.
+
+```text
+You       /build docs/specs/01-handwriting-srs.md milestone 5
+
+Agent     Custom decks: paste your words, look them up, save the deck.
+          ✓ Committed b7a6c57
+
+Reviewer  If you change the words after looking them up, Save still works.
+          It saves words that are no longer on screen.
+
+Agent     ✓ Save now waits until the new words are looked up
+          ✓ A browser test covers it
+          ✓ Committed 9cf5ac9
 ```
 
-Bootstrap asks a few questions, proposes a stack and a plan for your approval, then sets up the app. That includes unit and real-browser tests, seed data, CI and a pre-commit check. Finally it clones the repo fresh and proves every command passes. Then:
+You can read both commits: [the feature](https://github.com/Jay-Ahuja/hanzi-writer/commit/b7a6c57) and [the fixes](https://github.com/Jay-Ahuja/hanzi-writer/commit/9cf5ac9). The mistake is now [a rule here](.claude/rules/frontend.md), so new apps start with it.
 
+## Where to start
+
+| You want to               | Type                 | You end up with                                |
+| ------------------------- | -------------------- | ---------------------------------------------- |
+| Start a small app         | `/bootstrap-project` | A running app with tests and sample data       |
+| Start an app that matters | `/interview`         | An approved spec to set the app up from        |
+| Add a feature             | `/build`             | The feature, tested, reviewed and committed    |
+| Fix a bug                 | `/debug`             | The cause, a test that catches it, and the fix |
+| Show it to someone        | `/polish`            | Every screen checked, with rough edges fixed   |
+| Go live                   | `/deploy`            | A live URL that has passed its own tests       |
+
+## How it works
+
+Each step is one command, and each has to pass something before the next one starts.
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset=".github/assets/steps-dark.svg">
+    <img alt="The five steps: interview, bootstrap, build, polish and deploy, with what each gives you and what must be true before moving on" src=".github/assets/steps-light.svg">
+  </picture>
+</p>
+
+<details>
+<summary><b>What does a spec look like?</b></summary>
+
+It's a Markdown file in your repository. These lines are from [Hanzi Writer's spec](https://github.com/Jay-Ahuja/hanzi-writer/blob/main/docs/specs/01-handwriting-srs.md):
+
+```markdown
+## Non-goals / later
+
+- Accounts, cloud sync, merging progress between devices.
+- Audio pronunciation.
+
+## Acceptance criteria
+
+- [x] AC15: A word already in another deck is linked, not duplicated, and keeps its progress. [unit]
+- [x] AC16: Deleting a custom deck removes only cards not in any other deck, with their logs; HSK decks cannot be deleted. [unit]
+
+## Decision log
+
+| #   | Question             | Decision                                                           |
+| --- | -------------------- | ------------------------------------------------------------------ |
+| 1   | Who is it for in v1? | Just me (single learner, no accounts)                              |
+| 7   | Grade for scheduler  | Auto-graded from mistakes/hints, learner can override with one tap |
 ```
-/build docs/specs/01-my-app-v1.md milestone 1
-```
 
-**In Codex,** run `codex`, trust the folder, approve the hook with `/hooks`, and type `$bootstrap-project` instead. The protections are off until you do ([why, and how to check](docs/GUIDE.md#codex-do-this-once-per-project)).
+</details>
 
-The full manual is **[docs/GUIDE.md](docs/GUIDE.md)**: one-time setup, every command, deployment and troubleshooting.
+### Inside one `/build`
 
-## Commands
+The test comes first and has to fail. When the code is done, a second agent that didn't write it reviews the change and runs the browser tests itself.
 
-|              | Command                                                  | What it does                                                                                                                                           |
-| ------------ | -------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| **Plan**     | `/interview <idea>`                                      | Questions you round by round, with a recommended answer each time, until every decision is made. Writes a spec with tracer-bullet milestones. No code. |
-|              | `/bootstrap-project <idea>`                              | A short interview (or the spec from `/interview`), then a scaffolded app with tests, seed data, CI and guardrails, checked from a fresh clone          |
-| **Build**    | `/build <feature or spec milestone>`                     | Builds test-first in thin end-to-end slices, updates the docs, gets an independent review, commits                                                     |
-|              | `/debug <symptom>`                                       | Reproduce, find the root cause with evidence, a test that fails first, fix, record the Gotcha                                                          |
-|              | `/polish [area]`                                         | Screenshots of every state on mobile and desktop, light and dark; fixes accessibility and perceived speed                                              |
-|              | `/explain-code <target>`                                 | How something works, and what to check if someone else had written it                                                                                  |
-|              | `/handoff`                                               | Saves the verified state and the next step, so the next session starts instantly                                                                       |
-| **Parallel** | `/parallel-plan`, `/implement-task`, `/review-integrate` | Splits a big feature into 2–3 agents in separate worktrees, then reviews every branch independently and merges them                                    |
-| **Improve**  | `/retro`                                                 | Turns what went wrong into fixes, and opens a template PR for the ones every app needs                                                                 |
-|              | `/architecture-review`                                   | The 3–5 structural changes most worth making, ranked by payoff                                                                                         |
-|              | `/template-sync`                                         | Pulls newer template versions into an existing app, keeping your customisations                                                                        |
-| **Ship**     | `/deploy [host]`                                         | Production fixes, a wizard for the account steps only you can do (secrets never pass through the chat), push with approval, live smoke tests           |
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset=".github/assets/build-dark.svg">
+    <img alt="Inside one build: plan, then red, green and tidy up for each behaviour, then test the guards, browser tests, second agent, fix and commit" src=".github/assets/build-light.svg">
+  </picture>
+</p>
 
-## How it stays trustworthy
+### What stops a dangerous command
 
-- **Checked on real projects.** Every rule here traces back to a real problem found while building an app (see the [CHANGELOG](CHANGELOG.md)). [Hanzi Writer](https://github.com/Jay-Ahuja/hanzi-writer), an app built with it, shows the whole loop in its [git history](https://github.com/Jay-Ahuja/hanzi-writer/commits/main): the spec, bootstrap, one milestone at a time, reviewer findings and their fixes, retros and architecture reviews.
-- **The template tests itself.** CI checks every skill's frontmatter, every slash command and file reference, the manifest and the version, plus more than 200 tests for the git-guard hook, the files generated for each agent, the sync script and the template PR checkout.
-- **A weekly run against the latest Next.js.** It applies `docs/reference/` to a fresh `create-next-app` and runs everything: checks, build, browser tests twice, live mode and the pre-commit hook. When a framework release breaks something, the badge goes red before your next app does.
+A hook reads each command the way a shell would, so a force-push hidden inside another command is still blocked.
 
-## Scope, honestly
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset=".github/assets/guard-dark.svg">
+    <img alt="git-guard lets a commit run, asks before a push, and blocks a hidden force-push" src=".github/assets/guard-light.svg">
+  </picture>
+</p>
 
-- **Agents:** used on real projects with **Claude Code**. **Codex** was tried in real sessions (codex-cli 0.180.0): the guard, approvals, a skill, the reviewer, and an upgraded app's checks and browser tests; no app has been built with it from start to finish yet. **Antigravity** (Google's replacement for Gemini CLI) is set up from its documentation and **not tested**. The guide has a [table of what each one enforces](docs/GUIDE.md#choosing-your-agent-claude-code-codex-or-antigravity).
-- **Tested reference files:** Next.js + TypeScript + SQLite + Vitest + Playwright, deployed on Vercel. Other stacks get the same rules and skills, and bootstrap translates the reference files, but those translations aren't tested here.
-- **Built for one developer** working with an agent. Parallel mode tops out at about 2–3 agents, which is what one person can review.
-- **`/interview` hasn't yet been through a long live session.** Feedback welcome.
+It's a guardrail, not a sandbox: it can't see inside scripts or variables. In Codex it's off until you [approve it](docs/GUIDE.md#codex-do-this-once-per-project). [What is enforced](docs/guardrails.md) lists what it blocks, what it asks about and what it misses.
 
-## Keeping apps up to date
+### Why it gets better with each app
 
-Apps record the template version they came from (`Template: <url> vX.Y.Z` in AGENTS.md). Run `/template-sync` in an app to upgrade it:
+`/retro` turns a mistake in one app into a rule in the template. `/template-sync` brings that rule to your other apps. This is the mistake from the example above:
 
-- files you never touched update automatically
-- files you changed get a merge draft to resolve
-- files that are partly yours (AGENTS.md, settings, rules) get the upstream change folded in, never pasted over
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset=".github/assets/learn-dark.svg">
+    <img alt="A mistake in one app becomes a rule in the template through retro, then reaches your other apps through template-sync" src=".github/assets/learn-light.svg">
+  </picture>
+</p>
 
-[`template.json`](template.json) defines which file is which.
+Your own changes are kept. Files you never touched update by themselves, and when you and the template both changed a file, you get a draft to merge.
+
+## Every command
+
+|                     | Command                | What it does                                                                  |
+| ------------------- | ---------------------- | ----------------------------------------------------------------------------- |
+| **Plan**            | `/interview`           | Asks questions until every decision is made, then writes a spec. No code      |
+|                     | `/bootstrap-project`   | Sets up a new app, then checks that every command works from a fresh clone    |
+| **Build**           | `/build`               | Builds one feature or milestone test-first, has it reviewed and commits it    |
+|                     | `/debug`               | Reproduces a bug, finds the cause and fixes it                                |
+|                     | `/polish`              | Checks every screen on phone and desktop, in light and dark                   |
+|                     | `/deploy`              | Prepares the app, walks you through the account setup and tests the live site |
+| **Keep it healthy** | `/handoff`             | Saves where things stand and the next step, for your next session             |
+|                     | `/retro`               | Turns what went wrong into fixes to the rules, skills and tests               |
+|                     | `/architecture-review` | Finds the 3 to 5 structural changes most worth making                         |
+|                     | `/template-sync`       | Brings template updates into an app                                           |
+|                     | `/explain-code`        | Walks you through how a piece of code works                                   |
+| **Split the work**  | `/parallel-plan`       | Splits a big feature into 2 or 3 separate tasks                               |
+|                     | `/implement-task`      | Builds one of those tasks in its own copy of the repository                   |
+|                     | `/review-integrate`    | Reviews each finished task and merges them one at a time                      |
+
+The [full guide](docs/GUIDE.md) covers each one, plus one-time setup and troubleshooting.
+
+## Is it right for you?
+
+It's made for one developer starting a new app. The tested setup is Next.js, TypeScript, SQLite, Vitest and Playwright on Vercel. Other stacks get the same commands and rules, but nobody tests their setup here.
+
+How far each agent has been tested:
+
+| Agent       | Tested                                                                                                   |
+| ----------- | -------------------------------------------------------------------------------------------------------- |
+| Claude Code | Used to build real apps, including Hanzi Writer                                                          |
+| Codex       | The protections, a skill and the reviewer worked in real sessions. No app has been built start to finish |
+| Antigravity | Not tested. It's set up from Antigravity's documentation                                                 |
+
+The guide compares [what each one enforces](docs/GUIDE.md#choosing-your-agent-claude-code-codex-or-antigravity).
+
+| If you                                     | Look at                                                                                              |
+| ------------------------------------------ | ---------------------------------------------------------------------------------------------------- |
+| Already have a codebase to work in         | [OpenSpec](https://github.com/Fission-AI/OpenSpec), which is built for existing projects             |
+| Use a different agent                      | [Superpowers](https://github.com/obra/superpowers) or [Spec Kit](https://github.com/github/spec-kit) |
+| Want a few skills to add to your own setup | [Matt Pocock's skills](https://github.com/mattpocock/skills), which shaped this one                  |
+
+## How it's tested
+
+- Rules come from problems found while building real apps. The [changelog](CHANGELOG.md) says which problem led to each one.
+- Every change to this repository runs tests on the command hook, the sync script, the skills and the files made for each agent.
+- Once a week, the test setup runs against a new app on the latest Next.js, so a breaking release shows up here first.
 
 ## Contributing
 
-Issues and PRs are welcome, especially ones that come from a real retro. See [CONTRIBUTING.md](CONTRIBUTING.md); every change is checked on a real project. Security issues with the guardrails: [SECURITY.md](SECURITY.md). Release process: [MAINTAINING.md](MAINTAINING.md).
+Issues and pull requests are welcome, especially ones that come from a real `/retro`. Start with [CONTRIBUTING.md](CONTRIBUTING.md). For a security problem in the guardrails, see [SECURITY.md](SECURITY.md). Releases are covered in [MAINTAINING.md](MAINTAINING.md).
 
 ## Credits
 
-The planning and feedback ideas draw on **[Matt Pocock's skills](https://github.com/mattpocock/skills)** (MIT): grilling before building, tracer-bullet tickets, test-first slices, retros and architecture reviews. They also draw on **Thariq Shihipar's** interview-then-spec workflow for Claude Code. Everything here was written from scratch for this workflow, and changed by what broke in real use.
+The planning and feedback ideas draw on [Matt Pocock's skills](https://github.com/mattpocock/skills) (MIT) and on Thariq Shihipar's interview-then-spec workflow for Claude Code. Everything here was written from scratch, and changed by what broke in real use.
 
 ## License
 
