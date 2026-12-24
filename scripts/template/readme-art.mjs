@@ -241,7 +241,7 @@ ${cards.map(([x, h, rows, stroke, fill]) => `${box(x, 8, 162, 116, stroke, fill,
 // --- the 30-second replay at the top of the README ---
 // A terminal on the left and the app on the right, through all five commands and /retro.
 // Every terminal line is copied from the Claude Code sessions that built Hanzi Writer, cut down to fit, in the order
-// it happened. The app on the right is a drawing of its real screens. If a skill's output changes, copy the new lines
+// it happened; only the live address is changed, to a placeholder. The app on the right is a drawing of its real screens. If a skill's output changes, copy the new lines
 // in: don't write lines the tools never printed.
 // One 30 s timeline loops. To look at one moment: node scripts/template/readme-art.mjs --frame <seconds> <out.svg> [dark]
 const LOOP = 30;
@@ -437,7 +437,7 @@ ${options.map((o, k) => text(X + 30, row(2 + k), [o])).join("")}
         [22.7, "tool", call("Bash", "git push origin main")],
         [23.0, "out", [['git-guard: "git push origin main" pushes to the remote.', c.ask, true]]],
         [23.6, "say", ["The app is live and works offline:"]],
-        [null, "more", [["hanzi-writer.jay-ahuja-apps.workers.dev", c.blue, true]]],
+        [null, "more", [["hanzi-writer.example.dev", c.blue, true]]],
         [24.2, "say", ["All four live tests pass on the real site, including writing"]],
         [null, "more", ["a new word with the network off."]],
       ],
@@ -554,7 +554,7 @@ ${ui(606, 246, "Milestones", 11.5, c.muted, 600)}${[...Array(8)].map((_, k) => `
   const deck = (p, dy, names, count, s) =>
     `<g${s ? ` ${an(show(s))}` : ""}><rect x="12" y="${dy}" width="${Math.max(...names.map((n) => n.length)) * 5.3 + 16}" height="${8 + names.length * 13}" rx="5" fill="none" stroke="${p.line}"/>${names.map((n, k) => ui(20, dy + 14.5 + k * 13, n, 10, p.ink, 600)).join("")}${ui(12, dy + 21 + names.length * 13, count, 9, p.mut)}</g>`;
   const home = (p, { decks, study = true, title = 0, live = 0 }) =>
-    `<rect width="${PW}" height="${PH}" fill="${p.bg}"/>${live ? `<g ${an(show(live))}><rect x="10" y="9" width="148" height="17" rx="8.5" fill="${p.card}"/><circle cx="21" cy="17.5" r="3.5" fill="${c.pass}"/>${ui(90, 21, "hanzi-writer…workers.dev", 8.5, p.mut, 400, "middle")}</g>` : ""}
+    `<rect width="${PW}" height="${PH}" fill="${p.bg}"/>${live ? `<g ${an(show(live))}><rect x="10" y="9" width="148" height="17" rx="8.5" fill="${p.card}"/><circle cx="21" cy="17.5" r="3.5" fill="${c.pass}"/>${ui(90, 21, "hanzi-writer.example.dev", 8.5, p.mut, 400, "middle")}</g>` : ""}
 <g${title ? ` ${an(show(title))}` : ""}>${ui(12, 52, "Hanzi Writer", 15, p.ink, 700)}</g>${study ? `${ui(12, 77, "5 due · 0 new", 10, p.ink)}${button(p, 116, 63, 40, "Study", true)}` : ""}
 ${decks.map(([names, count, s], k) => deck(p, (study ? 96 : 68) + decks.slice(0, k).reduce((h, d) => h + 33 + d[0].length * 13, 0), names, count, s)).join("")}`;
   const HSK = [["HSK 1 sample"], "5 words"];
