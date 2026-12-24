@@ -20,6 +20,15 @@
   <a href="https://github.com/Jay-Ahuja/hanzi-writer">Example app</a>
 </p>
 
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset=".github/assets/demo-dark.svg">
+    <img alt="A 30 second replay of Callista building an app, with a terminal on the left and the app on the right: interview asks questions and writes a spec; bootstrap sets up the app with tests; build writes a failing test first, one milestone at a time, and a second agent finds a bug, which is fixed; polish fixes a name that overflows on a phone; deploy asks before the push and the app goes live; retro turns the mistake into a rule for the next app" src=".github/assets/demo-light.svg">
+  </picture>
+</p>
+
+<p align="center"><sub>Replayed from the Claude Code sessions that built <a href="https://github.com/Jay-Ahuja/hanzi-writer">Hanzi Writer</a>, shortened to 30 seconds. The app on the right is a drawing of its real screens.</sub></p>
+
 ## Why Callista
 
 Many AI coding setups keep adding skills, agents and commands, until it is hard to tell which of them improve the result.
