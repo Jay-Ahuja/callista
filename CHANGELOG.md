@@ -10,6 +10,25 @@ Each entry says what changed and the real problem that prompted it. Apps record 
 
 ## [Unreleased]
 
+From retros on an app built from this template (a React + Vite SPA with IndexedDB), after its third, fifth and seventh milestones.
+
+### Added
+
+- **Generated or imported data is code** (`.claude/rules/testing.md`). A build script turned open data sources into word lists and shipped 7 entries with an empty required field and one with a wrong value. The builder read only the script's summary counts; the reviewer caught it as a blocker. The testing rules spoke of behaviour, so nobody applied them to data. They now ask for invariants tested on the committed output and a sample checked against a trusted source.
+- **A data fix applies to every output of the same source** (`.claude/rules/testing.md`, same rule). A review fixed entries whose prompt gave the answer away, in one generated file only. A second build read the same source through a different file, kept the leak in over 100 entries, and reached main. Nothing said a fix belongs to the source rather than to the file it was found in. The rule now puts a fix or check where every output passes through, tests the invariants on each output, and lists "nothing that gives the answer away" as an example.
+- **Keep a real file from the old version before a saved format changes** (`.claude/rules/testing.md`, same rule). Backup tests built their input with the current code, so after a format change none of them would have proved that an old backup still imports. It was noticed just before the change. "Build state with the app's own code" is right for test records but hides this case, so the rule now asks for a real file from the old version, committed as a fixture and never regenerated.
+- **`/build` step 4: an inventory of the guards the diff adds.** Two builds running, the reviewer found a guard whose test passed without it (an undo guard, then an "already exists" check whose double-tap test still saw the right counts). `testing.md` already said to break every guard, but nothing made the builder go through the diff and do it. Step 4 now lists each guard with the test that went red, and the list goes in the reviewer brief (step 6, and `.claude/agents/reviewer.md`).
+- **Focus after a screen change** (`.claude/rules/frontend.md`). After a save, a delete or opening a new screen, focus stayed on `<body>`; the reviewer flagged each one. The rule covered only things that open, such as dialogs and menus. A screen change now moves focus to the new screen's heading, or back to the control that started it, with the same kind of test.
+- **Actions on a stale derived result** (`.claude/rules/frontend.md`). Save still worked after the input was edited following a lookup, and stored results that were no longer on screen; review caught it. No rule covered a result that outlives its input. Such an action now refuses or derives again, with a test that edits after the result appears.
+- **Late results in the UI are dropped** (`.claude/rules/frontend.md`). A slow result overwrote a newer one three times: a load after an undo (it reached main), a file read after a newer file was chosen, and a setting saved after a newer choice. `backend.md` already had the right rule for timers and late replies, but it loads only for backend paths, so UI work never saw it. The frontend rules now have their own, with a test that lets the older result finish last.
+- **The reference Playwright config has a `globalTimeout`** (`docs/reference/e2e-nextjs-sqlite/playwright.config.ts`). One e2e run took 1.7 hours on a loaded machine (the same suite takes about a minute) and nothing stopped it: the config limited server startup, not the run. It now stops after 15 minutes, `E2E_GLOBAL_TIMEOUT=<ms>` overrides that, and the comment says to check the machine's load first.
+
+### Changed
+
+- **`/build` step 1: an Assumption that is due is checked, or you are asked.** An Assumption marked "check before milestone 7" had its deadline moved to "before `/deploy`" by the milestone 7 build, and nobody was asked. `/build` recorded Assumptions and `/handoff` named the ones the next step crosses, but nothing made a build act on them. It now checks a due Assumption or asks you to check or postpone it, and never moves the deadline itself.
+- **Prettier leaves the spec's Decision log alone** (`docs/specs/TEMPLATE.md`). Changing one cell made the formatter pad every row, so a one-line decision showed up as a 124-line diff. The formatter was doing its job and nothing exempted a table of long prose. `<!-- prettier-ignore -->` now sits directly above it. Specs you already have keep the old behaviour until you add that line.
+- **`testing.md` is tightened to make room** for the data rule under its 720-word cap. Every instruction is kept; a few explanations and examples are shorter.
+
 ## [3.6.0] - 2026-12-13
 
 From milestone retros on two apps built from this template (one of them an Electron desktop app), and the release mix-ups around 3.4.2 and 3.5.0.

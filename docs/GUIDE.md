@@ -124,7 +124,7 @@ The spec is now the source of truth. `/build` won't re-ask what it already decid
 
 What happens:
 
-1. Claude reads progress.md and the Gotchas, then writes a short plan in chat: which files it will touch and how it will test them. It stops and asks if the change touches more than about 8 files, changes the database structure, or adds a significant library.
+1. Claude reads progress.md and the Gotchas, then writes a short plan in chat: which files it will touch and how it will test them. It stops and asks if the change touches more than about 8 files, changes the database structure, or adds a significant library. If an Assumption was due to be checked by this work, it checks it or asks you; it never postpones one by itself.
 2. It builds in small steps, with a local commit after each one that works. Every commit runs a quick pre-commit check (formatting, lint, types: a few seconds).
 3. It builds **test-first**, one thin end-to-end slice at a time. It writes the test (a unit test for logic, a browser test in real Chrome for anything you can see or click), watches it fail for the right reason, writes just enough code to pass, then tidies up. The test is proven able to catch a broken feature before the feature exists.
 4. It updates the docs (progress, requirements checkboxes, Gotchas, Assumptions).
