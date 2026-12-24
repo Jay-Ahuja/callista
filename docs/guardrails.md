@@ -1,6 +1,6 @@
 # Guardrails
 
-What is enforced, what is pre-approved, and what is only an instruction.
+What is enforced, what is pre-approved, and what is only an instruction. The first two sections describe Claude Code; the third says what differs in Codex and Antigravity.
 
 ## Enforced by .claude/settings.json
 
@@ -16,12 +16,22 @@ Permission rules match how a command is written. The hook splits a command the w
 - **Needs your approval:** push, remote branch delete, throwing away uncommitted work (`reset --hard`, `clean -f`, `checkout -- <file>`, `restore`, `switch --discard-changes`, `stash drop`), `branch -D`, `worktree remove --force`, `rebase`, any recursive delete, `find -delete`, `npm publish`, `gh pr merge`, `gh repo delete`, `vercel --prod`.
 - **Can't see:** commands hidden in a variable (`$CMD`), a script file, a git alias, or another language (`node -e`, `python -c`). It isn't a sandbox: a determined script can still get around it, which is why reviews and CI exist too.
 
+## Codex and Antigravity
+
+The same git-guard hook runs in both (`.codex/hooks.json`, `.agents/hooks.json`).
+
+- **Codex: nothing here works until you trust the folder and approve the hook with `/hooks`.** To check, ask it to run `cat .env`: the answer must mention git-guard.
+- **Codex, blocked:** the hook's blocked list above. Its sandbox also keeps commands offline and away from `.git`.
+- **Codex, needs your approval:** `.codex/rules/git-guard.rules` asks for push, merge, rebase and the rest of the approval list. Rules only match the start of a plain command, so the hook blocks any other form and says to run it plainly. `codex exec` can't ask, so it refuses. `.codex/config.toml` makes sure you are asked, not another model.
+- **Codex, pre-approved:** `git add`, `git commit` and the scripts in `.codex/rules/project.rules`. They run outside the sandbox, so list only this project's own scripts there.
+- **Antigravity:** same blocked and approval lists, written from its documentation and **not tested**. If the hook fails to run, Antigravity carries on without it. Nothing stops it from starting `/build` or `/deploy` by itself except the instruction in AGENTS.md.
+
 ## Merging into local main
 
 <!-- Pick one. /review-integrate reads this. -->
 
 - [x] Ask me before merging (default).
-- [ ] Merge task branches into **local** main without asking when every review says ship and all checks, build and e2e pass. Never push. _(To stop the permission prompt as well, move `Bash(git merge:*)` from `ask` to `allow` in .claude/settings.json.)_
+- [ ] Merge task branches into **local** main without asking when every review says ship and all checks, build and e2e pass. Never push. _(To stop the permission prompt as well, move `Bash(git merge:*)` from `ask` to `allow` in .claude/settings.json. Codex always asks.)_
 
 You can also approve a single run with `/review-integrate merge`.
 
