@@ -1,0 +1,15 @@
+{
+  "git-guard": {
+    "PreToolUse": [
+      {
+        "matcher": "run_command|read_file",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node ./.claude/hooks/git-guard.mjs --agent antigravity"
+          }
+        ]
+      }
+    ]
+  }
+}

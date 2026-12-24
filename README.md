@@ -1,6 +1,6 @@
 # Jay Ahuja Framework
 
-**A complete, tested workflow for building polished apps with Claude Code, from a one-sentence idea to a live URL.** It plans before it builds, writes the tests first, gets every change independently reviewed, and keeps getting better with each project.
+**A complete, tested workflow for building polished apps with Claude Code or Codex, from a one-sentence idea to a live URL.** It plans before it builds, writes the tests first, gets every change independently reviewed, and keeps getting better with each project.
 
 [![Template CI](https://github.com/Jay-Ahuja/jay-ahuja-framework/actions/workflows/template-ci.yml/badge.svg)](https://github.com/Jay-Ahuja/jay-ahuja-framework/actions/workflows/template-ci.yml)
 [![Harness smoke (latest Next.js)](https://github.com/Jay-Ahuja/jay-ahuja-framework/actions/workflows/harness-smoke.yml/badge.svg)](https://github.com/Jay-Ahuja/jay-ahuja-framework/actions/workflows/harness-smoke.yml)
@@ -38,6 +38,8 @@ Bootstrap asks a few questions, proposes a stack and a plan for your approval, t
 /build docs/specs/01-my-app-v1.md milestone 1
 ```
 
+**In Codex,** run `codex`, trust the folder, approve the hook with `/hooks`, and type `$bootstrap-project` instead. The protections are off until you do ([why, and how to check](docs/GUIDE.md#codex-do-this-once-per-project)).
+
 The full manual is **[docs/GUIDE.md](docs/GUIDE.md)**: one-time setup, every command, deployment and troubleshooting.
 
 ## Commands
@@ -60,22 +62,23 @@ The full manual is **[docs/GUIDE.md](docs/GUIDE.md)**: one-time setup, every com
 ## How it stays trustworthy
 
 - **Checked on real projects.** Every rule here traces back to a real problem found while building an app (see the [CHANGELOG](CHANGELOG.md)). [Hanzi Writer](https://github.com/Jay-Ahuja/hanzi-writer), an app built with it, shows the whole loop in its [git history](https://github.com/Jay-Ahuja/hanzi-writer/commits/main): the spec, bootstrap, one milestone at a time, reviewer findings and their fixes, retros and architecture reviews.
-- **The template tests itself.** CI checks every skill's frontmatter, every slash command and file reference, the manifest and the version, plus more than 200 tests for the git-guard hook, the sync script and the template PR checkout.
+- **The template tests itself.** CI checks every skill's frontmatter, every slash command and file reference, the manifest and the version, plus more than 200 tests for the git-guard hook, the files generated for each agent, the sync script and the template PR checkout.
 - **A weekly run against the latest Next.js.** It applies `docs/reference/` to a fresh `create-next-app` and runs everything: checks, build, browser tests twice, live mode and the pre-commit hook. When a framework release breaks something, the badge goes red before your next app does.
 
 ## Scope, honestly
 
+- **Agents:** used on real projects with **Claude Code**. **Codex** was tried in real sessions (codex-cli 0.180.0): the guard, approvals, a skill, the reviewer, and an upgraded app's checks and browser tests; no app has been built with it from start to finish yet. **Antigravity** (Google's replacement for Gemini CLI) is set up from its documentation and **not tested**. The guide has a [table of what each one enforces](docs/GUIDE.md#choosing-your-agent-claude-code-codex-or-antigravity).
 - **Tested reference files:** Next.js + TypeScript + SQLite + Vitest + Playwright, deployed on Vercel. Other stacks get the same rules and skills, and bootstrap translates the reference files, but those translations aren't tested here.
-- **Built for one developer** working with Claude Code. Parallel mode tops out at about 2–3 agents, which is what one person can review.
+- **Built for one developer** working with an agent. Parallel mode tops out at about 2–3 agents, which is what one person can review.
 - **`/interview` hasn't yet been through a long live session.** Feedback welcome.
 
 ## Keeping apps up to date
 
-Apps record the template version they came from (`Template: <url> vX.Y.Z` in CLAUDE.md). Run `/template-sync` in an app to upgrade it:
+Apps record the template version they came from (`Template: <url> vX.Y.Z` in AGENTS.md). Run `/template-sync` in an app to upgrade it:
 
 - files you never touched update automatically
 - files you changed get a merge draft to resolve
-- files that are partly yours (CLAUDE.md, settings, rules) get the upstream change folded in, never pasted over
+- files that are partly yours (AGENTS.md, settings, rules) get the upstream change folded in, never pasted over
 
 [`template.json`](template.json) defines which file is which.
 

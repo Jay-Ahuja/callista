@@ -20,4 +20,4 @@ package.json additions (Prettier is the only new dependency; no Husky needed):
 
 Then run `npm install -D prettier` and `npm run format` once, and commit.
 
-The hook checks the formatting of staged content (not the working copy, which can differ), then lint and types: a few seconds per commit. Tests stay in `/build` and CI. The git-guard hook stops Claude from using `--no-verify`.
+The hook checks the formatting of staged content (not the working copy, which can differ), then lint and types: a few seconds per commit. Tests stay in `/build` and CI. The git-guard hook stops the agent from using `--no-verify`.

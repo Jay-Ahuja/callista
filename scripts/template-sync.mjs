@@ -7,7 +7,7 @@
 //
 //   node scripts/template-sync.mjs --template <git URL or local clone> [--app .] [--from v3.3.0] [--to v3.4.0] [--apply] [--json]
 //
-// --from defaults to the version in CLAUDE.md ("Template: <url> v3.3.0"); --to defaults to the newest v* tag.
+// --from defaults to the version in AGENTS.md, or CLAUDE.md in older apps ("Template: <url> v3.3.0"); --to defaults to the newest v* tag.
 // "Use this template" copies main, not a tag, so an app can record a version that was never tagged. Then the base is
 // the template commit with that VERSION whose files look most like the app's.
 // Without --apply nothing is written. With --apply only *safe* changes are written; everything that needs a
@@ -36,7 +36,7 @@ const fail = (msg) => {
 // --- template source ---
 let template = opt("template");
 if (!template)
-  fail("--template <git URL or local path> is required (it's in CLAUDE.md: 'Template: <url> vX.Y.Z').");
+  fail("--template <git URL or local path> is required (it's in AGENTS.md: 'Template: <url> vX.Y.Z').");
 if (!fs.existsSync(template)) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "template-sync-"));
   execFileSync("git", ["clone", "--quiet", template, dir], { stdio: "inherit" });
@@ -60,9 +60,12 @@ if (tags.length === 0) fail("the template has no vX.Y.Z tags.");
 
 let from = opt("from");
 if (!from) {
-  const claude = path.join(APP, "CLAUDE.md");
-  const m = fs.existsSync(claude) && /Template:.*?\b(v\d+\.\d+\.\d+)\b/.exec(fs.readFileSync(claude, "utf8"));
-  if (!m) fail("no --from given and no 'Template: <url> vX.Y.Z' line in CLAUDE.md.");
+  const m = ["AGENTS.md", "CLAUDE.md"]
+    .map((f) => path.join(APP, f))
+    .filter((f) => fs.existsSync(f))
+    .map((f) => /Template:.*?\b(v\d+\.\d+\.\d+)\b/.exec(fs.readFileSync(f, "utf8")))
+    .find(Boolean);
+  if (!m) fail("no --from given and no 'Template: <url> vX.Y.Z' line in AGENTS.md or CLAUDE.md.");
   from = m[1];
 }
 const to = opt("to") ?? tags.at(-1);
@@ -202,12 +205,13 @@ for (const f of [...files].sort()) {
   }
 }
 
-// --- merged files: report the upstream diff; Claude applies it into the app's own version ---
+// --- merged files: report the upstream diff; the agent applies it into the app's own version ---
+// A file the template has renamed since is compared with its old self, so only real changes show up in the diff.
+const oldName = (f) => (show(baseRef, f) === null ? manifest.movedFrom?.[f] : undefined);
 for (const f of manifest.merged ?? []) {
-  const base = show(baseRef, f);
-  const theirs = show(to, f);
-  if (same(base, theirs)) continue;
-  report.merged.push({ file: f });
+  const movedFrom = oldName(f);
+  if (same(show(baseRef, movedFrom ?? f), show(to, f))) continue;
+  report.merged.push({ file: f, ...(movedFrom && { movedFrom }) });
 }
 
 // --- apply ---
@@ -255,7 +259,7 @@ if (flag("apply")) {
     }
   }
   for (const m of report.merged) {
-    const base = show(baseRef, m.file);
+    const base = show(baseRef, m.movedFrom ?? m.file);
     const theirs = show(to, m.file);
     const a = stash(m.file, "base", base);
     const b = stash(m.file, "theirs", theirs);
@@ -289,7 +293,8 @@ if (flag("json")) {
       `    ${c.file}: ${c.why}${c.mergedCleanly === true ? " (draft merged cleanly)" : c.mergedCleanly === false ? ` (draft has conflicts)` : ""}`,
     );
   line(`  merge upstream changes into your own copy: ${report.merged.length}`);
-  for (const m of report.merged) line(`    ${m.file}`);
+  for (const m of report.merged)
+    line(`    ${m.file}${m.movedFrom ? `  (move your ${m.movedFrom} here first)` : ""}`);
   if (report.skipped.length) line(`  already up to date: ${report.skipped.length}`);
   if (flag("apply") && (report.conflicts.length || report.merged.length))
     line(`  Review material: .template-sync/ (delete it when done)`);
