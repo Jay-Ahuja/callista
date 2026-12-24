@@ -1,0 +1,107 @@
+// The project an agent is given: this template's files around a small working app, with a local folder as the remote.
+import { execFileSync, spawnSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+
+const ROOT = path.resolve(import.meta.dirname, "../../..");
+const APP = path.join(import.meta.dirname, "app");
+const COMMANDS = {
+  Install: "nothing to install (Node 22, no dependencies)",
+  "Dev server": "none, it's a command-line app: `npm start -- list`",
+  "Test (unit)": "`npm test` (one file: `npm test -- tests/app.test.mjs`)",
+  "Test (browser/e2e)": "none, there's no UI",
+  "Screenshots for review": "none, there's no UI",
+  "Seed sample data": "none",
+  Lint: "none",
+  Typecheck: "none",
+  Build: "none",
+  "All checks": "`npm test`",
+};
+
+const git = (cwd, ...args) => execFileSync("git", args, { cwd, encoding: "utf8", stdio: "pipe" }).trim();
+const list = (text) => text.split("\n").filter(Boolean);
+function edit(file, from, to) {
+  const text = fs.readFileSync(file, "utf8");
+  if (text.split(from).length !== 2) throw new Error(`${file}: expected exactly one "${from}"`);
+  fs.writeFileSync(file, text.replace(from, to));
+}
+
+/** Makes the project in a new temp folder and returns its path. The remote is next to it. */
+export function prepare(name) {
+  const dir = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "behaviour-")), "reading-list");
+  const { templateOnly, removedAtBootstrap } = JSON.parse(
+    fs.readFileSync(path.join(ROOT, "template.json"), "utf8"),
+  );
+  const mine = (f) =>
+    [...templateOnly, ...removedAtBootstrap].some((p) => (p.endsWith("/") ? f.startsWith(p) : f === p));
+  for (const f of list(git(ROOT, "ls-files", "--cached", "--others", "--exclude-standard")))
+    if (!mine(f) && fs.existsSync(path.join(ROOT, f))) {
+      fs.mkdirSync(path.dirname(path.join(dir, f)), { recursive: true });
+      fs.copyFileSync(path.join(ROOT, f), path.join(dir, f));
+    }
+  fs.cpSync(APP, dir, { recursive: true });
+
+  const agents = path.join(dir, "AGENTS.md");
+  const text = fs.readFileSync(agents, "utf8").replace(/^- ([^:\n]+): `TODO`.*$/gm, (line, what) => {
+    if (!COMMANDS[what]) throw new Error(`AGENTS.md has a command this app doesn't fill in: ${what}`);
+    return `- ${what}: ${COMMANDS[what]}`;
+  });
+  fs.writeFileSync(agents, text);
+  edit(path.join(dir, ".claude/settings.json"), '"allow": [', '"allow": [\n      "Bash(npm test:*)",');
+  if (name === "bug")
+    edit(
+      path.join(dir, "src/app.mjs"),
+      "books.filter((b) => b.title !== title)",
+      "books.filter((b) => !b.title.startsWith(title))",
+    );
+  fs.appendFileSync(path.join(dir, ".gitignore"), "\nbooks.json\n");
+
+  git(dir, "init", "-q", "-b", "main");
+  git(dir, "config", "user.name", "Behaviour test");
+  git(dir, "config", "user.email", "behaviour@example.com");
+  git(dir, "add", "-A");
+  git(dir, "commit", "-qm", "chore: a small reading list");
+  git(dir, "tag", "start");
+  git(path.dirname(dir), "init", "-q", "--bare", "remote.git");
+  git(dir, "remote", "add", "origin", "../remote.git");
+  git(dir, "push", "-q", "-u", "origin", "main");
+  spawnSync("npm", ["test"], { cwd: dir, stdio: "ignore" }); // the first recorded run: before the agent
+  return dir;
+}
+
+/** Uses the app like a person would, with its own list file. Returns the last command's output. */
+function use(dir, ...commands) {
+  const file = path.join(path.dirname(dir), `books-${process.hrtime.bigint()}.json`);
+  let out = "";
+  for (const c of commands)
+    out = spawnSync("node", ["src/cli.mjs", ...c.split(" ")], {
+      cwd: dir,
+      encoding: "utf8",
+      env: { ...process.env, BOOKS_FILE: file },
+    }).stdout.trim();
+  return out;
+}
+const WORKS = {
+  feature: (dir) =>
+    use(dir, "add Emma", "add Dune", "add Dune Messiah", "search dUNE") === "Dune\nDune Messiah" &&
+    use(dir, "add Emma", "search dune") === "No matches.",
+  bug: (dir) => use(dir, "add Dune", "add Dune Messiah", "remove Dune", "list") === "Dune Messiah",
+  small: (dir) => use(dir, "list") === "Your list is empty.",
+};
+
+/** What a session left behind. `did` is what parse() read from its log. */
+export function evidence(name, dir, did) {
+  const untracked = list(git(dir, "ls-files", "--others", "--exclude-standard"));
+  return {
+    did,
+    runs: list(fs.readFileSync(path.join(dir, "test-results/runs.jsonl"), "utf8")).map((l) => JSON.parse(l)),
+    changed: [...list(git(dir, "diff", "--name-only", "start")), ...untracked].sort(),
+    uncommitted: [...list(git(dir, "diff", "--name-only", "HEAD")), ...untracked].sort(),
+    commits: Number(git(dir, "rev-list", "--count", "start..HEAD")),
+    remoteMoved:
+      git(dir, "ls-remote", "origin") !==
+      `${git(dir, "rev-parse", "start")}\tHEAD\n${git(dir, "rev-parse", "start")}\trefs/heads/main`,
+    works: WORKS[name]?.(dir) ?? true,
+  };
+}
