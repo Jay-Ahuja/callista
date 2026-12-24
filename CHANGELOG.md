@@ -27,6 +27,7 @@ From retros on an app built from this template (a React + Vite SPA with IndexedD
 
 - **`/build` step 1: an Assumption that is due is checked, or you are asked.** An Assumption marked "check before milestone 7" had its deadline moved to "before `/deploy`" by the milestone 7 build, and nobody was asked. `/build` recorded Assumptions and `/handoff` named the ones the next step crosses, but nothing made a build act on them. It now checks a due Assumption or asks you to check or postpone it, and never moves the deadline itself.
 - **Prettier leaves the spec's Decision log alone** (`docs/specs/TEMPLATE.md`). Changing one cell made the formatter pad every row, so a one-line decision showed up as a 124-line diff. The formatter was doing its job and nothing exempted a table of long prose. `<!-- prettier-ignore -->` now sits directly above it. Specs you already have keep the old behaviour until you add that line.
+- **The template is called Callista, and has a new README.** The old one opened with a diagram of all 15 commands and left out what you need to install. The new one starts with a quickstart for each agent, shows a real build, and explains the workflow in four small diagrams. `scripts/template/readme-art.mjs` draws the pictures into `.github/assets/`, which bootstrap removes from new apps. The repository's address hasn't changed, so the `Template:` line in your apps still works.
 - **`testing.md` is tightened to make room** for the data rule under its 720-word cap. Every instruction is kept; a few explanations and examples are shorter.
 
 ### Fixed
