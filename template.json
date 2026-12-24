@@ -19,7 +19,7 @@
     "CHANGELOG.md",
     "LICENSE"
   ],
-  "removedAtBootstrap": ["docs/reference/e2e-nextjs-sqlite/"],
+  "removedAtBootstrap": ["docs/reference/e2e-nextjs-sqlite/", "docs/reference/e2e-vite-indexeddb/"],
   "managed": [
     ".claude/skills/",
     ".claude/agents/",

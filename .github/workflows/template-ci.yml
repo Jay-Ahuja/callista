@@ -18,7 +18,7 @@ jobs:
       - name: git-guard hook and template-sync tests
         run: node --test tests/template/*.test.mjs
       - name: Shell scripts pass shellcheck
-        run: shellcheck docs/reference/deploy-wizard.sh docs/reference/pre-commit/pre-commit tests/template/harness-smoke.sh
+        run: shellcheck docs/reference/deploy-wizard.sh docs/reference/pre-commit/pre-commit tests/template/harness-smoke.sh tests/template/harness-smoke-vite.sh
       - name: Formatting
         run: >
           npx --yes prettier@3 --config docs/reference/pre-commit/.prettierrc.json --check
