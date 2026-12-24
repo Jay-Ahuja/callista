@@ -1,11 +1,11 @@
 ---
 name: debug
-description: Find and fix a bug methodically — reproduce, locate the root cause with evidence, lock it in with a test that fails, fix, verify, record the gotcha.
+description: Find and fix a bug methodically — reproduce, locate the root cause with evidence, lock it in with a test that fails, fix, verify, record the gotcha. Use when the user reports something broken, wrong or failing, in plain words or with an error.
 ---
 
 <!-- Generated from .claude/skills/debug/SKILL.md by scripts/agent-files.mjs. Edit that file, not this one. -->
 
-Bug: (the text typed after this skill's name)
+Bug: (the text typed after this skill's name, or the request you started it for)
 
 1. **Reproduce.** Make it fail on purpose: a failing unit test, an e2e test, or a command. For UI bugs, write the e2e test first. If you can't reproduce it, say what you tried and ask for the missing detail before changing any code.
 2. **Find out which side is wrong.** If the failing thing is a test, prove whether the app or the test is wrong. Use a screenshot, the DOM, logs or computed styles.

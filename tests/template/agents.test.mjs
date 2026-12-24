@@ -45,7 +45,10 @@ test("writes each skill for Codex and Antigravity", () => {
   assert.match(ship, /^---\nname: ship\ndescription: "Ship it: now"\n---\n/, "only fields every agent knows");
   assert.match(ship, /Generated from \.claude\/skills\/ship\/SKILL\.md/, "says where to edit");
   assert.ok(!ship.includes("$ARGUMENTS"), "only Claude Code fills in $ARGUMENTS");
-  assert.match(ship, /Ship: \(the text typed after this skill's name\) \(if empty, all\)\./);
+  assert.match(
+    ship,
+    /Ship: \(the text typed after this skill's name, or the request you started it for\) \(if empty, all\)\./,
+  );
   assert.equal(
     read(root, ".agents/skills/ship/references/list.md"),
     "a list with $ARGUMENTS\n",
@@ -156,6 +159,27 @@ test("never touches a file it didn't write", () => {
   assert.match(read(root, ".agents/skills/mine/SKILL.md"), /Mine/);
   assert.equal(read(root, ".codex/agents/mine.toml"), 'name = "mine"\n');
   assert.equal(read(root, ".codex/rules/project.rules"), "# mine\n");
+});
+
+// Codex shows the model only skill names, and Antigravity can't stop a skill from being started, so this list is what
+// they go by. Claude Code goes by the flag in each skill.
+test("AGENTS.md lists exactly the skills only the user may start", () => {
+  const agents = read(ROOT, "AGENTS.md");
+  const line = agents.split("\n").find((l) => l.startsWith("- **Only the user starts**"));
+  const listed = [...line.matchAll(/`\/([a-z-]+)`/g)].map((m) => m[1]).sort();
+  const skills = fs.readdirSync(path.join(ROOT, ".claude/skills"));
+  const field = (s, f) => new RegExp(`^${f}$`, "m").test(read(ROOT, `.claude/skills/${s}/SKILL.md`));
+  assert.deepEqual(
+    listed,
+    skills.filter((s) => field(s, "disable-model-invocation: true")),
+  );
+  // Every other one is in the table (explain-code is for the user's own learning, grilling is used by other skills).
+  const table = agents.split("\n").filter((l) => l.startsWith("|"));
+  const routed = [...table.join("\n").matchAll(/`\/([a-z-]+)/g)].map((m) => m[1]);
+  assert.deepEqual(
+    [...new Set([...routed, "explain-code", "grilling"])].sort(),
+    skills.filter((s) => !listed.includes(s)),
+  );
 });
 
 test("this repo's generated files are up to date", () => {

@@ -10,7 +10,7 @@ Rewritten by /handoff and updated by /build. Keep it short.
 
 ## Next step
 
-Run `/bootstrap-project <your app idea>`.
+Type: `/bootstrap-project <your app idea>`
 
 ## Maintenance
 

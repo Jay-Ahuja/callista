@@ -1,11 +1,11 @@
 ---
 name: build
-description: Default loop for building a feature or change end to end in one session — plan, implement, test (unit + browser), update docs, independent review, commit.
+description: Default loop for building a feature or change end to end in one session — plan, implement, test (unit + browser), update docs, independent review, commit. Use when the user asks to add or change one feature or behaviour, in plain words or by naming a spec milestone. Not for questions, wording or styling tweaks, bugs, or work with open product decisions.
 ---
 
 <!-- Generated from .claude/skills/build/SKILL.md by scripts/agent-files.mjs. Edit that file, not this one. -->
 
-Build: (the text typed after this skill's name)
+Build: (the text typed after this skill's name, or the request you started it for)
 
 1. **Orient.**
    - Record the base: `git rev-parse --short HEAD`.
@@ -14,8 +14,9 @@ Build: (the text typed after this skill's name)
    - **An Assumption whose deadline or "Breaks at" is this work** is checked now, or the user is asked to check or postpone it. Never move its deadline yourself.
    - **If a spec covers this work** (the argument names one, or `docs/specs/` has an approved spec for it), read it. Its decisions, flows, edge cases and the milestone's acceptance criteria define the scope; don't re-ask what it already decided. If building shows the spec is wrong or incomplete, stop, propose the change, and record it in the spec's Decision log.
    - **With no spec:**
+     - If it's **small** (see Workflow in AGENTS.md), do it the small way and skip the steps below.
      - If the request is vague in a way that changes what you'd build, ask up to 3 short questions.
-     - If it's big or has open product decisions (new flows, data model changes, permissions, more than ~8 files), recommend `/interview` first. Proceed only if the user says so.
+     - If it's **large** (new flows, data model changes, permissions, more than ~8 files, open product decisions), say why and switch to `/interview`. If the user would rather not, build it with the plan in step 2 approved first.
 2. **Plan briefly** in chat: files to touch, approach, how you'll verify it (which unit tests, which e2e test). If it touches more than ~8 files, changes the data model, or adds a significant dependency, stop and get approval. If it clearly splits into independent parts, suggest `/parallel-plan` instead.
 3. **Build test-first, one vertical slice at a time** (red → green → refactor):
    1. **Red:** write the test for the next behaviour (unit for logic, e2e for anything a user sees or clicks). Run it, and confirm it fails **for the right reason**: the behaviour is missing, not a typo or import error. Make sure it exercises and asserts _every_ behaviour its title names.
@@ -33,7 +34,7 @@ Build: (the text typed after this skill's name)
      - save screenshots of the changed screen for the reviewer with `npm run screens -- <path> <name>` (add `--seed` for sample data). It starts the app on a temp database, shoots the app's real viewport(s) into `test-results/screenshots/` (outside Playwright's `outputDir`, which it empties at the start of every run) and stops the server, so the reviewer can regenerate them. Don't write a throwaway spec or start a server by hand for this. If the layout must fit a viewport, assert that in an e2e test rather than judging it from the picture.
    - If a test fails, prove whether the app or the test is wrong before changing either.
 5. **Update docs before review**, in the last commit:
-   - progress.md: what now works, and **rewrite Next step**: remove what you just finished and name the next milestone. Suggest `/retro` or `/architecture-review` only from the **Maintenance** section's dates and milestones (or `git log --grep`, if the section is missing), never from memory. Leave the Maintenance section as it is. (Lists start at `1.` after a blank line, or the formatter merges them into one line.)
+   - progress.md: what now works, and **rewrite Next step**: remove what you just finished and name the next milestone as "Run: `<exact command>`" (see `/handoff`). Suggest `/retro` or `/architecture-review` only from the **Maintenance** section's dates and milestones (or `git log --grep`, if the section is missing), never from memory. Leave the Maintenance section as it is. (Lists start at `1.` after a blank line, or the formatter merges them into one line.)
    - any test count you write down comes from the runner (`npm run e2e -- --list`, or the run's own summary), never from a remembered number
    - the requirements checkboxes, and the spec's acceptance criteria
    - anything built differently from the spec (data shape, flow, copy) goes in the spec's Decision log and its text, not only in architecture.md
