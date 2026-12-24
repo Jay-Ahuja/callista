@@ -20,6 +20,15 @@
   <a href="https://github.com/Jay-Ahuja/hanzi-writer">Example app</a>
 </p>
 
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset=".github/assets/demo-dark.svg">
+    <img alt="A 30 second replay of Callista building an app: build writes tests that fail, makes them pass and commits; a second agent reviews the work and finds a bug, which is fixed; git-guard lets a commit run, asks before a push and blocks a force-push; retro turns the mistake into a rule, and every new app starts with it" src=".github/assets/demo-light.svg">
+  </picture>
+</p>
+
+<p align="center"><sub>Replayed from the Claude Code sessions that built <a href="https://github.com/Jay-Ahuja/hanzi-writer">Hanzi Writer</a>, shortened to 30 seconds. The git-guard lines are the hook's own answers.</sub></p>
+
 ## Why Callista
 
 Many AI coding setups keep adding skills, agents and commands, until it is hard to tell which of them improve the result.
