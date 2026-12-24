@@ -238,8 +238,289 @@ ${cards.map(([x, h, rows, stroke, fill]) => `${box(x, 8, 162, 116, stroke, fill,
   );
 }
 
+// --- the 30-second replay at the top of the README ---
+// Every terminal line is copied from the Claude Code sessions that built Hanzi Writer (milestone 5, its review and the
+// retro after it), cut down to fit; the git-guard rows are the hook's own answers to those three commands. If a skill's
+// output changes, copy the new lines in: don't write lines the tools never printed.
+// One 30 s timeline loops. Scenes and captions fade in and out; inside a scene each line appears at its time.
+// To look at one moment: node scripts/template/readme-art.mjs --frame <seconds> <out.svg> [dark]
+const LOOP = 30;
+function demo(c, at = null) {
+  const pc = (s) => `${+((s / LOOP) * 100).toFixed(2)}%`;
+  const frames = new Map(); // keyframes by name, so equal times share one rule
+  const key = (name, body) => (frames.set(name, body), name);
+  const id = (s) => Math.round(s * 100);
+  const appear = (s) => key(`a${id(s)}`, `0%,${pc(s)}{opacity:0}${pc(s + 0.15)},100%{opacity:1}`);
+  const during = (a, b) =>
+    key(
+      `w${id(a)}_${id(b)}`,
+      `${a > 0 ? `0%,${pc(a)}{opacity:0}${pc(a + 0.25)}` : "0%"},${pc(b - 0.25)}{opacity:1}${b < LOOP ? `${pc(b)},` : ""}100%{opacity:0}`,
+    );
+  const anim = (name, cls = "") => `class="an${cls && ` ${cls}`}" style="animation-name:${name}"`;
+
+  const [X, TOP, STEP, CW] = [40, 104, 23, 8.13]; // left edge, first baseline, line height, width of one character
+  const span = (p) =>
+    typeof p === "string"
+      ? esc(p)
+      : `<tspan style="${p[1] ? `fill:${p[1]};` : ""}${p[2] ? "font-weight:600" : ""}">${esc(p[0])}</tspan>`;
+  const text = (x, y, parts, extra = "") =>
+    `<text x="${x}" y="${y}" class="t"${extra}>${parts.map(span).join("")}</text>`;
+  const dot = (y, col = c.muted) => `<circle cx="${X + 4}" cy="${y - 4.5}" r="3.5" fill="${col}"/>`;
+  const elbow = (y) =>
+    `<path d="M${X + 21} ${y - 12}v8h8" fill="none" stroke="${c.muted}" stroke-width="1.3"/>`;
+  const kinds = {
+    // > a command the user typed, one character at a time
+    type: (y, parts, s, secs) => {
+      const n = parts.join("").length;
+      const [w, end] = [(n * CW).toFixed(1), `transform:translateX(${(n * CW).toFixed(1)}px)`];
+      const start = `0%,${pc(s)}{transform:translateX(0);animation-timing-function:steps(${n},end)}`;
+      const cover = key(`t${id(s)}`, `${start}${pc(s + secs)},100%{${end}}`);
+      const cursor = key(
+        `c${id(s)}`,
+        `${start}${pc(s + secs)},${pc(s + secs + 0.5)}{${end};opacity:1}${pc(s + secs + 0.6)},100%{${end};opacity:0}`,
+      );
+      // The cover slides off the text one character at a time; the clip stops it from showing past the line's end.
+      return `${text(X, y, [[">", c.muted]])}${text(X + 18, y, [[parts.join(""), c.ink, true]], ` textLength="${w}"`)}<clipPath id="k${id(s)}"><rect x="${X + 18}" y="${y - 15}" width="${(n * CW + 12).toFixed(1)}" height="21"/></clipPath><g clip-path="url(#k${id(s)})"><rect x="${X + 18}" y="${y - 15}" width="${(n * CW + 12).toFixed(1)}" height="21" fill="${c.bg}" ${anim(cover, "cv")}/><rect x="${X + 19}" y="${y - 13}" width="8" height="17" fill="${c.blue}" ${anim(cursor, "cv")}/></g>`;
+    },
+    say: (y, parts) => `${dot(y, c.ink)}${text(X + 18, y, parts)}`, // what the agent wrote
+    tool: (y, parts) => `${dot(y, c.pass)}${text(X + 18, y, parts)}`, // a tool call
+    out: (y, parts) => `${elbow(y)}${text(X + 38, y, parts)}`, // what came back
+    more: (y, parts) => text(X + 18, y, parts), // a second line of say
+    more2: (y, parts) => text(X + 38, y, parts), // a second line of out
+    plain: (y, parts) => text(X, y, parts),
+  };
+  const call = (name, args) => [
+    [name, c.ink, true],
+    [`(${args})`, c.muted],
+  ];
+  // [seconds, kind, parts, typing seconds]. A row with no time appears with the row above it.
+  const scenes = [
+    [
+      0,
+      9,
+      [
+        [0.3, "type", ["/build docs/specs/01-handwriting-srs.md milestone 5"], 1.5],
+        [2.3, "say", ["Now the failing tests for the build-time parser and the browser-side lookup."]],
+        [
+          3.0,
+          "tool",
+          call("Bash", "npx vitest run scripts/lib/cedict.test.ts src/domain/dictionary.test.ts"),
+        ],
+        [3.6, "out", [["Test Files  2 failed (2)", c.stop, true]]],
+        [4.5, "say", ["Both fail because the modules don't exist yet, which is the expected reason."]],
+        [null, "more", ["Implementing them now."]],
+        [5.7, "tool", call("Bash", "npx vitest run src/domain/paste.test.ts … scripts/lib/cedict.test.ts")],
+        [6.3, "out", [["Tests  24 passed (24)", c.pass, true]]],
+        [7.1, "tool", call("Bash", "git commit")],
+        [
+          7.6,
+          "out",
+          [["5bba2c0", c.blue], " feat: CC-CEDICT dictionary shards and paste rules (milestone 5)"],
+        ],
+      ],
+    ],
+    [
+      9,
+      15,
+      [
+        [9.2, "say", ["Docs are committed. Handing the diff to the reviewer subagent."]],
+        [9.8, "tool", call("reviewer", "Review milestone 5 custom decks")],
+        [
+          10.6,
+          "out",
+          [["Verdict: fix first.", c.ink, true], " There are no blockers. Four should-fixes: the first two"],
+        ],
+        [null, "more2", ["damage data a learner saves …"]],
+        [
+          11.5,
+          "more2",
+          [["1. should-fix: Save uses the last lookup's drafts, not the text now in the box", c.ask, true]],
+        ],
+        [
+          12.7,
+          "say",
+          ["The review found no blockers and four should-fixes, all confirmed against the code."],
+        ],
+        [null, "more", ["I'll fix all four and the five nits."]],
+        [13.6, "say", ["260 unit and all 12 deck e2e tests pass."]],
+        [14.0, "tool", call("Bash", "git commit")],
+        [14.2, "out", [["9cf5ac9", c.blue], " fix: review findings for custom decks (milestone 5)"]],
+      ],
+    ],
+    [
+      15,
+      18.5,
+      [
+        [15.2, "plain", [["$ ", c.muted], "git commit -m 'feat: x'"]],
+        [15.5, "out", [["runs", c.blue, true]]],
+        [16.0, "plain", [["$ ", c.muted], "git push origin main"]],
+        [
+          16.3,
+          "out",
+          [
+            ["asks you first", c.ask, true],
+            ['   git-guard: "git push origin main" pushes to the remote.', c.muted],
+          ],
+        ],
+        [16.9, "plain", [["$ ", c.muted], "bash -c 'git push --force'"]],
+        [
+          17.2,
+          "out",
+          [
+            ["blocked", c.stop, true],
+            ['   git-guard: "git push --force" force-pushes, which can destroy history', c.muted],
+          ],
+        ],
+        [
+          null,
+          "more2",
+          [["          on the remote. Ask the user to do it themselves if it's really needed.", c.muted]],
+        ],
+      ],
+    ],
+    [
+      18.5,
+      25,
+      [
+        [18.7, "type", ["/retro"], 0.5],
+        [19.6, "say", ["I found one real bug on main plus four environment fixes."]],
+        [
+          20.4,
+          "more",
+          [["3. Medium (template): actions on stale results.", c.ask, true], " Save worked even after the"],
+        ],
+        [null, "more", ["pasted text had changed since the last Look up."]],
+        [21.7, "say", ["Which retro fixes should I apply?"]],
+        [22.3, "out", [["#1 HSK answer leak, #2 + #3 frontend rules", c.blue, true]]],
+        [23.1, "say", ["frontend.md gets two rules: focus moves after a screen change, and an action"]],
+        [null, "more", ["refuses when its input changed after a lookup."]],
+        [
+          24.0,
+          "out",
+          [["bc967f4", c.blue], " chore(retro): decision #61 (prompt never shows the answer), data and …"],
+        ],
+      ],
+    ],
+    [
+      25,
+      LOOP,
+      [
+        [
+          25.2,
+          "plain",
+          [
+            ["Callista pull request #10", c.ink, true],
+            ["  merged", c.pass, true],
+          ],
+        ],
+        [null, "plain", [["Retro: hanzi-writer milestones 3, 5 and 7", c.muted]]],
+        [26.0, "plain", [""]],
+        [26.0, "plain", [[".claude/rules/frontend.md", c.ink, true]]],
+        [
+          26.5,
+          "plain",
+          [
+            ["+ ", c.pass],
+            ["Results go stale. An action that depends on a derived result (a lookup, validation", c.pass],
+          ],
+        ],
+        [
+          null,
+          "plain",
+          [
+            ["+ ", c.pass],
+            ["or preview) refuses or derives again when its input changed since; test editing", c.pass],
+          ],
+        ],
+        [
+          null,
+          "plain",
+          [
+            ["+ ", c.pass],
+            ["after the result appears.", c.pass],
+          ],
+        ],
+      ],
+    ],
+  ];
+  const captions = [
+    [0, 2.4, "Five commands, from an idea to a live URL."],
+    [2.4, 9, "/build writes the failing test first."],
+    [9, 15, "A second agent reviews what it didn't write."],
+    [15, 18.5, "git-guard checks each command before it runs."],
+    [18.5, 25, "/retro turns the mistake into a rule."],
+    [25, LOOP, "Every new app starts with the rule."],
+  ];
+  const last = (i, list) => (i === list.length - 1 ? " end" : "");
+
+  // The rail: the five commands and /retro, with a bar under the one that is running.
+  let x = X;
+  const place = (name, state) => {
+    const here = x;
+    x += 16 + name.length * 8.5 + 26;
+    const [gate, ink] = { done: [c.blue, c.ink], idle: [c.idle, c.muted] }[state];
+    return {
+      name,
+      from: here + 16,
+      to: here + 16 + name.length * 8.5,
+      svg: `<path d="M${here} 54L${here + 8} 36" stroke="${gate}" stroke-width="5"/>${t(here + 16, 51, name, "m r", `style="fill:${ink}"`)}`,
+    };
+  };
+  const rail = [
+    place("/interview", "done"),
+    place("/bootstrap-project", "done"),
+    place("/build", "done"),
+    place("/polish", "idle"),
+    place("/deploy", "idle"),
+  ];
+  x += 34;
+  rail.push(place("/retro", "idle"));
+  const bar = (name, a, b, cls) => {
+    const r = rail.find((g) => g.name === name);
+    return `<rect x="${r.from}" y="60" width="${(r.to - r.from).toFixed(1)}" height="3" fill="${c.blue}" ${anim(during(a, b), cls)}/>`;
+  };
+
+  const body = `<rect width="880" height="424" rx="14" fill="${c.banner}"/>
+<rect x="14.5" y="14.5" width="851" height="330" rx="8" fill="${c.bg}" stroke="${c.line}"/>
+${rail.map((g) => g.svg).join("")}${t(rail[4].to + 22, 51, "then", "s mu")}
+<path d="M15 72H865" stroke="${c.line}"/>
+${bar("/build", 0, 18.5, "sc")}${bar("/retro", 18.5, LOOP, "sc end")}
+${scenes
+  .map(([a, b, rows], i) => {
+    let s = a;
+    return `<g ${anim(during(a, b), `sc${last(i, scenes)}`)}>${rows
+      .map(([when, kind, parts, secs], j) => {
+        s = when ?? s;
+        const y = TOP + j * STEP;
+        return kind === "type"
+          ? kinds.type(y, parts, s, secs)
+          : `<g ${anim(appear(s))}>${kinds[kind](y, parts)}</g>`;
+      })
+      .join("\n")}</g>`;
+  })
+  .join("\n")}
+${captions.map(([a, b, words], i) => `<g ${anim(during(a, b), `sc${last(i, captions)}`)}>${t(440, 392, words, "cap", 'text-anchor="middle"')}</g>`).join("\n")}`;
+
+  // Without motion (the reader asked for none, or the picture is printed) the last scene shows, complete.
+  const css = `.t{font:400 13.5px ui-monospace,SFMono-Regular,Menlo,Consolas,"Liberation Mono",monospace;white-space:pre}.r{font-size:14px}.cap{font-size:21px;font-weight:600}.sc,.cv{opacity:0}.end{opacity:1}@media (prefers-reduced-motion:no-preference){.an{animation:${LOOP}s linear infinite both}.cv{opacity:1}${[...frames].map(([name, rule]) => `@keyframes ${name}{${rule}}`).join("")}${at === null ? "" : `.an{animation-play-state:paused;animation-delay:-${at}s}`}}`;
+  return svg(
+    880,
+    424,
+    880,
+    "A 30 second replay of Callista building Hanzi Writer. The build command writes tests that fail, makes them pass and commits. A second agent reviews the work and finds that Save uses an old lookup, and the fix is committed. git-guard lets a commit run, asks before a push and blocks a force-push. Retro turns the mistake into a rule, a pull request adds it to the template, and every new app starts with it.",
+    c,
+    body,
+    css,
+  );
+}
+
+const [flag, seconds, file, theme = "light"] = process.argv.slice(2);
+if (flag === "--frame") {
+  fs.writeFileSync(file, demo(THEMES[theme], Number(seconds)));
+  process.exit(0);
+}
 fs.mkdirSync(OUT, { recursive: true });
 for (const [theme, c] of Object.entries(THEMES))
-  for (const [name, draw] of Object.entries({ logo, banner, steps, build, guard, learn }))
+  for (const [name, draw] of Object.entries({ logo, banner, steps, build, guard, learn, demo }))
     fs.writeFileSync(path.join(OUT, `${name}-${theme}.svg`), draw(c));
 console.log(`readme-art: wrote ${path.relative(process.cwd(), OUT)}/`);
