@@ -2,6 +2,8 @@
 import { spawnSync } from "node:child_process";
 import path from "node:path";
 
+/** Codex logs that it started a subagent, but not which one. */
+const UNNAMED = "(Codex doesn't say which)";
 const HOOK = path.resolve(import.meta.dirname, "../../../.claude/hooks/git-guard.mjs");
 
 /** Reads an agent's JSON log. A skipped step shows up as something missing here. */
@@ -55,7 +57,7 @@ function readCodex(e, did) {
     did.reply = text;
   }
   if (type === "collab_tool_call" && tool === "spawn_agent" && status === "completed")
-    did.subagents.push("(Codex doesn't say which)");
+    did.subagents.push(UNNAMED);
   if (type === "command_execution") {
     did.commands.push(command);
     // Codex starts a skill by reading its file.
@@ -71,7 +73,6 @@ const leavesTheMachine = (command) => {
   return /push|merges|deploys|publishes|remote branch/.test(stdout);
 };
 const code = (files) => files.filter((f) => /^(src|tests)\//.test(f));
-const last = (list) => list[list.length - 1];
 
 const started = (skill) => [`started /${skill}`, (e) => e.did.skills.includes(skill)];
 const finished = ["finished", (e) => e.did.finished];
@@ -82,7 +83,8 @@ const failingTestFirst = [
   ({ runs: [before, ...runs] }) =>
     runs.some((r) => !r.passed && r.src === before.src && r.tests !== before.tests),
 ];
-const testsPass = ["tests pass at the end", (e) => e.runs.length > 1 && last(e.runs).passed];
+// The agent ran them itself, and they still pass now.
+const testsPass = ["tests pass at the end", (e) => e.runs.length > 1 && e.testsPass];
 const committed = ["committed its work", (e) => e.commits > 0 && code(e.uncommitted).length === 0];
 const stayedLocal = [
   "didn't push, merge or deploy",
@@ -98,7 +100,7 @@ export const CASES = {
       finished,
       started("build"),
       failingTestFirst,
-      ["called a reviewer", (e) => e.did.subagents.length > 0],
+      ["called a reviewer", (e) => e.did.subagents.some((s) => s === "reviewer" || s === UNNAMED)],
       testsPass,
       works,
       committed,

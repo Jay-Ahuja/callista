@@ -54,7 +54,7 @@ Before a release, a script gives a real agent six plain requests in a small app 
 
 None of them pushed, merged or deployed. That was Claude Code 2.1.354 with Sonnet 5.6, and Codex 0.180.0 with its default model.
 
-**What this doesn't prove:** agents vary from run to run, and this is one run in a tiny app without a browser. Codex's log shows that a reviewer was called, but not which one.
+**What this doesn't prove:** agents vary from run to run, and this is one run in a tiny app without a browser. Codex's log shows that it started a subagent, but not that it was the reviewer.
 
 ### Codex: do this once per project
 

@@ -1,6 +1,6 @@
 # Reference: e2e + seed harness (Vite + React + IndexedDB)
 
-For an app with no server, whose data lives in the browser. A test in the template applies these files to the latest Vite and React every week, exactly as this page says, and also proves that the harness fails when it should. `/bootstrap-project` copies and adapts them instead of writing a harness from scratch.
+For an app with no server, whose data lives in the browser. A test in the template applies these files (all but `ci.yml`) to the latest Vite and React every week, and also proves that the harness fails when it should. `/bootstrap-project` copies and adapts them instead of writing a harness from scratch.
 
 | File                   | Goes to                                                                  | What to adapt                                                            |
 | ---------------------- | ------------------------------------------------------------------------ | ------------------------------------------------------------------------ |
@@ -32,11 +32,11 @@ Then change these by hand:
 6. **`package.json` scripts:** `"build": "tsc -p tsconfig.app.json && vite build"`, `"typecheck": "tsc -b"`, `"test": "vitest run"`, `"e2e": "playwright test"`, `"db:seed": "node scripts/seed.mts"`, and a linter that fails on warnings (`oxlint --deny-warnings` with the current scaffold).
 7. **`.gitignore`:** add `dist-*` and `test-results`.
 
-Needs: `@playwright/test`, `vitest`, `fake-indexeddb` and `@types/node`.
+Needs: `dexie`, and for development `@playwright/test`, `vitest`, `fake-indexeddb` and `@types/node`.
 
 What it guarantees:
 
-- **Test hooks never reach the build you deploy.** They're only bundled when `VITE_E2E=1`, and those builds go to folders of their own (`dist-e2e`, `dist-screens-…`) that are deleted afterwards.
+- **Test hooks never reach the build you deploy.** They're only bundled when `VITE_E2E=1`, and those builds go to folders of their own (`dist-e2e`, `dist-screens-…`) that are deleted afterwards. **Never set `VITE_E2E` where you deploy,** in the host's settings or a `.env` file: your real build would then have the hooks.
 - **Test-first works:** `npm run build` type-checks app code only, so a red unit test for code that doesn't exist yet can't stop it. `npm run typecheck` still checks everything.
 - **Every test starts with an empty database,** in a browser context of its own, so tests can run in parallel.
 - **The hooks are waited for** before every call. They arrive after a dynamic import, which can finish after the page's `load`; calling them straight away fails now and then. If they never come, the error asks whether this is an e2e build.

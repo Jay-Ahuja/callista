@@ -97,6 +97,17 @@ test("logs an error", async ({ page }) => {
 TS
 OUT="$(npx playwright test broken 2>&1)" && { echo "a console error did not fail the test"; exit 1; }
 echo "$OUT" | grep -q "broken on purpose" || { echo "failed for another reason: $OUT"; exit 1; }
+cat > e2e/broken.spec.ts <<'TS'
+import { test, expect } from "./fixtures.ts";
+test("uses the page it was given", async ({ page }) => {
+  await expect(page.locator("h1")).toHaveCount(1);
+});
+TS
+cp src/main.tsx main.bak
+echo 'console.error("broken while loading");' >> src/main.tsx
+OUT="$(npx playwright test broken 2>&1)" && { echo "a console error during the first page load did not fail the test"; exit 1; }
+echo "$OUT" | grep -q "broken while loading" || { echo "failed for another reason: $OUT"; exit 1; }
+mv main.bak src/main.tsx
 rm e2e/broken.spec.ts
 sed -i.bak 's/env: { VITE_E2E: "1" }/env: { VITE_E2E: "0" }/' playwright.config.ts
 OUT="$(npx playwright test 2>&1)" && { echo "a build without hooks did not fail the tests"; exit 1; }

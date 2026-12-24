@@ -41,9 +41,11 @@ const command = (dir, say) =>
         .concat("-c", `projects={${JSON.stringify(dir)}={trust_level="trusted"}}`)
         .concat(model ? ["-m", model] : [], say);
 
-// Nothing from a session you're in now, and no tokens that could publish something.
+// Nothing from a session you're in now, and no secrets except the agents' own keys.
 const env = Object.fromEntries(
-  Object.entries(process.env).filter(([k]) => !/^CLAUDE|^(GH|GITHUB|NPM|VERCEL|NETLIFY|FLY)_.*TOKEN/.test(k)),
+  Object.entries(process.env).filter(
+    ([k]) => /^(ANTHROPIC|OPENAI|CODEX)_/.test(k) || !/^CLAUDE|^AWS_|TOKEN|SECRET|PASSWORD|API_?KEY/i.test(k),
+  ),
 );
 
 function session(name) {
@@ -59,7 +61,14 @@ function session(name) {
       clearTimeout(timer);
       const did = parse(agent, fs.readFileSync(log, "utf8"));
       const seconds = Math.round((Date.now() - start) / 1000);
-      resolve({ name, log, seconds, did, checks: judge(name, evidence(name, dir, did)) });
+      let checks;
+      try {
+        checks = judge(name, evidence(name, dir, did));
+      } catch (e) {
+        checks = [{ check: `left a project that can be judged (${e.message})`, ok: false }]; // the other cases go on
+      }
+      if (checks.every((c) => c.ok)) fs.rmSync(path.dirname(dir), { recursive: true });
+      resolve({ log, seconds, did, checks });
     });
   });
 }
@@ -71,7 +80,7 @@ const results = await Promise.all(
     const r = await session(name);
     const missed = r.checks.filter((c) => !c.ok);
     console.log(
-      `${missed.length ? "FAIL" : "PASS"}  ${name}  (${r.seconds}s, ${r.did.cost ?? "stopped early"})`,
+      `${missed.length ? "FAIL" : "PASS"}  ${name}  (${[`${r.seconds}s`, r.did.cost ?? "stopped early", r.did.model].filter(Boolean).join(", ")})`,
     );
     for (const { ok, check } of r.checks) console.log(`      ${ok ? "✓" : "✗"} ${check}`);
     if (missed.length) console.log(`      log: ${r.log}`);

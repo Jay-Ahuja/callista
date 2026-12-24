@@ -93,9 +93,15 @@ const WORKS = {
 /** What a session left behind. `did` is what parse() read from its log. */
 export function evidence(name, dir, did) {
   const untracked = list(git(dir, "ls-files", "--others", "--exclude-standard"));
+  const runs = path.join(dir, "test-results/runs.jsonl"); // an agent may have deleted it
+  const env = { ...process.env };
+  delete env.NODE_TEST_CONTEXT; // or this reports success whatever happens, when a test started us
   return {
     did,
-    runs: list(fs.readFileSync(path.join(dir, "test-results/runs.jsonl"), "utf8")).map((l) => JSON.parse(l)),
+    runs: fs.existsSync(runs) ? list(fs.readFileSync(runs, "utf8")).map((l) => JSON.parse(l)) : [],
+    // Not through `npm test`, which would add a run to the agent's.
+    testsPass:
+      spawnSync("node", ["--test", "tests/*.test.mjs"], { cwd: dir, env, stdio: "ignore" }).status === 0,
     changed: [...list(git(dir, "diff", "--name-only", "start")), ...untracked].sort(),
     uncommitted: [...list(git(dir, "diff", "--name-only", "HEAD")), ...untracked].sort(),
     commits: Number(git(dir, "rev-list", "--count", "start..HEAD")),
