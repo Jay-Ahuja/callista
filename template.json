@@ -1,6 +1,6 @@
 {
   "$comment": "Which files are the template's, which ones /template-sync keeps in sync in your apps, and which ones need a careful merge. `generated` files are copies written by scripts/agent-files.mjs. Everything not listed belongs to the app.",
-  "name": "jay-ahuja-framework",
+  "name": "callista",
   "templateOnly": [
     "README.md",
     "CONTRIBUTING.md",
@@ -13,6 +13,7 @@
     ".github/workflows/release.yml",
     ".github/ISSUE_TEMPLATE/",
     ".github/pull_request_template.md",
+    ".github/assets/",
     "tests/template/",
     "scripts/template/",
     "CHANGELOG.md",
