@@ -133,8 +133,86 @@ test("--apply writes only safe changes and prepares merge drafts", () => {
   assert.ok(read(app, ".template-sync/report.json"));
 });
 
+// A template whose main moved on between releases. VERSION said 1.0.1 on three commits, but v1.0.1 was never tagged.
+// "Use this template" copies main, so apps really do record versions like that (v3.4.3 did this to two apps).
+function setupUntagged() {
+  const { tpl, app } = setup();
+  sh(tpl, "git", "checkout", "-q", "-b", "history", "v1.0.0");
+  const commit = (files, msg) => {
+    write(tpl, files);
+    sh(tpl, "git", "add", "-A");
+    sh(tpl, "git", "commit", "-qm", msg);
+    return sh(tpl, "git", "rev-parse", "--short", "HEAD").trim();
+  };
+  commit({ VERSION: "1.0.1\n", ".claude/skills/a/SKILL.md": lines("a v1.0.1 early") }, "early 1.0.1");
+  const origin = commit(
+    { ".claude/skills/a/SKILL.md": lines("a v1.0.1"), ".claude/skills/h/SKILL.md": lines("h v1.0.1") },
+    "the commit the app was copied from",
+  );
+  commit({ ".claude/skills/c/SKILL.md": lines("c v1.0.1 late") }, "late 1.0.1");
+  commit(
+    {
+      VERSION: "1.2.0\n",
+      ".claude/skills/a/SKILL.md": lines("a v1.2"),
+      ".claude/skills/h/SKILL.md": lines("h v1.2"),
+    },
+    "v1.2",
+  );
+  sh(tpl, "git", "tag", "v1.2.0");
+  write(app, {
+    "CLAUDE.md": lines("Template: https://example.com/t v1.0.1", "# Rules", "- rule one"),
+    ".claude/skills/a/SKILL.md": lines("a v1.0.1"),
+    ".claude/skills/h/SKILL.md": lines("h v1.0.1"),
+    ".claude/skills/c/SKILL.md": lines("c v1"),
+  });
+  return { tpl, app, origin };
+}
+
+test("a recorded version that was never tagged: finds the template commit the app was copied from", () => {
+  const { tpl, app, origin } = setupUntagged();
+  const r = JSON.parse(run(app, tpl));
+  assert.equal(r.from, "v1.0.1");
+  assert.equal(r.to, "v1.2.0");
+  assert.equal(
+    r.base,
+    origin,
+    "picks the closest of the commits whose VERSION is 1.0.1, not the first or last",
+  );
+  const safe = Object.fromEntries(r.safe.map((s) => [s.file, s.action]));
+  assert.deepEqual(
+    safe,
+    {
+      ".claude/skills/a/SKILL.md": "update",
+      ".claude/skills/c/SKILL.md": "update",
+      ".claude/skills/h/SKILL.md": "update",
+    },
+    "files the app never touched are safe, because the base is the real one",
+  );
+  assert.match(sh(app, "node", SCRIPT, "--template", tpl), new RegExp(`never tagged[\\s\\S]*${origin}`));
+});
+
+test("two commits fit an untagged version equally well: the older one is the base", () => {
+  const { tpl, app, origin } = setupUntagged();
+  // Now the app matches neither version of a and c, so the commit it came from ties with the later one.
+  write(app, { ".claude/skills/a/SKILL.md": "mine\n", ".claude/skills/c/SKILL.md": "mine\n" });
+  assert.equal(JSON.parse(run(app, tpl)).base, origin);
+});
+
+test("run from the template with --app, from another folder (how an app with an older script upgrades)", () => {
+  const { tpl, app } = setupUntagged();
+  const r = JSON.parse(sh(tpl, "node", SCRIPT, "--app", app, "--template", tpl, "--json", "--apply"));
+  assert.equal(read(app, ".claude/skills/a/SKILL.md"), "a v1.2\n");
+  assert.equal(r.conflicts.length, 0);
+});
+
 test("refuses bad versions", () => {
   const { tpl, app } = setup();
-  assert.throws(() => run(app, tpl, "--from", "v9.9.9"), /tag v9\.9\.9 not found/);
+  // The template never had this version, so it's a typo: stop, and name the closest release instead of using it.
+  assert.throws(
+    () => run(app, tpl, "--from", "v9.9.9"),
+    /v9\.9\.9 not found[\s\S]*closest match[\s\S]*--from v1\.0\.0/,
+  );
+  assert.throws(() => run(app, tpl, "--from", "main"), /--from main isn't a vX\.Y\.Z version/);
+  assert.throws(() => run(app, tpl, "--to", "v9.9.9"), /tag v9\.9\.9 not found/);
   assert.throws(() => run(app, tpl, "--from", "v1.1.0", "--to", "v1.0.0"), /newer than/);
 });
