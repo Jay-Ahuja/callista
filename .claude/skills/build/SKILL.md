@@ -48,6 +48,8 @@ Build: $ARGUMENTS
 
    Fix blockers and should-fixes, then re-run the checks. Add any assumptions it spots to the Assumptions section. **If the reviewer can't be spawned**, say so plainly in your report. Don't present a self-review as a review.
 
+   **Second review by the other agent:** only when its box is ticked in docs/guardrails.md, or the user asks. After fixing the reviewer's findings, save the same brief to a temp file outside the project and run `node scripts/cross-review.mjs codex --base <base> < <brief>` (from Codex, `claude` instead of `codex`). Check each finding against the code before you act on it. If it prints "No second review", report that and its reason, and carry on.
+
 7. Commit the fixes.
 
 Report:
