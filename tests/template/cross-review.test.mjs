@@ -16,7 +16,8 @@ const fs = require("fs");
 const args = process.argv.slice(2);
 if (args[0] === "--version") { console.log("stand-in 1.0"); process.exit(0); }
 fs.writeFileSync(process.env.SEEN, JSON.stringify({ args, prompt: fs.readFileSync(0, "utf8"), nested: process.env.CLAUDECODE ?? null }));
-if (process.env.EDITS) fs.appendFileSync("last.mjs", "// changed\\n");
+if (process.env.EDITS) fs.appendFileSync(process.env.EDITS, "// changed\\n");
+if (process.env.COMMITS) require("child_process").execSync("git commit -qam sneaky");
 if (process.env.HANGS) setTimeout(() => {}, 60000);
 else {
   const reply = process.env.REPLY;
@@ -118,7 +119,7 @@ test("says plainly when there was no review", (t) => {
     review(["codex", "--base", base], { HANGS: "1", CROSS_REVIEW_MINUTES: "0.01" }),
     /codex took longer than/,
   );
-  no(review(["codex", "--base", base], { EDITS: "1" }), /changed your files[\s\S]*last\.mjs/);
+  no(review(["codex", "--base", base], { EDITS: "last.mjs" }), /changed your files[\s\S]*last\.mjs/);
   git("checkout", "-q", "--", "last.mjs");
   fs.rmSync(path.join(bin, "codex"));
   no(
@@ -128,9 +129,25 @@ test("says plainly when there was no review", (t) => {
   assert.equal(git("status", "--porcelain"), "", `${app} is as it was`);
 });
 
+// Changes that `git status` alone doesn't show.
+test("notices a commit, and an edit to a file that already had changes or isn't tracked", (t) => {
+  const { app, base, git, review } = setup(t);
+  no(review(["codex", "--base", base], { EDITS: "last.mjs", COMMITS: "1" }), /changed your files/);
+  assert.equal(git("log", "-1", "--format=%s"), "sneaky");
+  fs.appendFileSync(path.join(app, "last.mjs"), "// mine\n");
+  no(review(["codex", "--base", base], { EDITS: "last.mjs" }), /changed your files/);
+  fs.writeFileSync(path.join(app, "new.mjs"), "// mine\n");
+  no(review(["codex", "--base", base], { EDITS: "new.mjs" }), /changed your files/);
+  assert.equal(review(["codex", "--base", base]).status, 0, "my own changes are no problem");
+});
+
 test("reviews work that isn't committed yet too", (t) => {
   const { app, review } = setup(t);
   fs.appendFileSync(path.join(app, "last.mjs"), "// more\n");
+  assert.equal(review(["codex", "--base", "HEAD"]).status, 0);
+  fs.rmSync(path.join(app, "last.mjs"));
+  execFileSync("git", ["checkout", "-q", "--", "last.mjs"], { cwd: app });
+  fs.writeFileSync(path.join(app, "new.mjs"), "// a new file only\n");
   assert.equal(review(["codex", "--base", "HEAD"]).status, 0);
 });
 
