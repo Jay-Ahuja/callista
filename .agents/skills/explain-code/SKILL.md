@@ -5,7 +5,7 @@ description: Explain how a piece of code works, for learning and for reviewing A
 
 <!-- Generated from .claude/skills/explain-code/SKILL.md by scripts/agent-files.mjs. Edit that file, not this one. -->
 
-Explain: (the text typed after this skill's name) (for "last commit", use `git show HEAD`).
+Explain: (the text typed after this skill's name, or the request you started it for) (for "last commit", use `git show HEAD`).
 
 1. **Big picture first:** what it does and where it sits in the app, in 2–3 sentences.
 2. **Walk the flow:** follow the data from input to output, pointing to `file:line`. Explain the parts that aren't obvious, not every line.

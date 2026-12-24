@@ -26,6 +26,7 @@
     ".claude/hooks/",
     ".claude/rules/testing.md",
     "docs/GUIDE.md",
+    "docs/start/",
     "docs/images/",
     "docs/specs/TEMPLATE.md",
     "docs/tasks/TEMPLATE.md",

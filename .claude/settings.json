@@ -1,6 +1,20 @@
 {
   "permissions": {
     "allow": [
+      "Skill(build)",
+      "Skill(build *)",
+      "Skill(debug)",
+      "Skill(debug *)",
+      "Skill(interview)",
+      "Skill(interview *)",
+      "Skill(polish)",
+      "Skill(polish *)",
+      "Skill(handoff)",
+      "Skill(handoff *)",
+      "Skill(grilling)",
+      "Skill(grilling *)",
+      "Skill(explain-code)",
+      "Skill(explain-code *)",
       "Bash(git status:*)",
       "Bash(git diff:*)",
       "Bash(git log:*)",

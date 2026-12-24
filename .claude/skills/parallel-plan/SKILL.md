@@ -5,6 +5,8 @@ argument-hint: <feature>
 disable-model-invocation: true
 ---
 
+**Only the user starts this skill.** If they didn't type its name, stop here and reply with the command to type.
+
 Feature: $ARGUMENTS
 
 1. Read docs/progress.md, docs/architecture.md, the feature's spec in `docs/specs/` and the relevant code.

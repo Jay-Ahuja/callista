@@ -5,6 +5,8 @@ argument-hint: "[version, e.g. v3.5.0 — defaults to the newest release]"
 disable-model-invocation: true
 ---
 
+**Only the user starts this skill.** If they didn't type its name, stop here and reply with the command to type.
+
 Sync to: $ARGUMENTS
 
 This app was created from the template at some version. "Use this template" copies files once and keeps no link, so improvements made later never reach older apps unless they're pulled in. This skill does that pulling, safely.

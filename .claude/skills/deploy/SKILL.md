@@ -5,6 +5,8 @@ argument-hint: "[host — defaults to the stack's usual host, e.g. Vercel for Ne
 disable-model-invocation: true
 ---
 
+**Only the user starts this skill.** If they didn't type its name, stop here and reply with the command to type.
+
 Deploy to: $ARGUMENTS
 
 ## 1. Check readiness

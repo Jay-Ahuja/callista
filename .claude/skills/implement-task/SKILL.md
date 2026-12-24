@@ -5,6 +5,8 @@ argument-hint: <docs/tasks/NN-slug.md>
 disable-model-invocation: true
 ---
 
+**Only the user starts this skill.** If they didn't type its name, stop here and reply with the command to type.
+
 Task file: $ARGUMENTS
 
 1. **Read and check your setup.**

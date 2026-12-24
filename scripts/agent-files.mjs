@@ -59,7 +59,10 @@ for (const file of walk(".claude/skills")) {
   const { fields, body } = parse(file);
   const head = [`name: ${fields.name}`, `description: ${fields.description}`];
   if (fields["user-invocable"] === "false") head.push("disable-slash-command: true"); // Antigravity
-  const text = body.replaceAll("$ARGUMENTS", "(the text typed after this skill's name)"); // only Claude Code fills it in
+  const text = body.replaceAll(
+    "$ARGUMENTS",
+    "(the text typed after this skill's name, or the request you started it for)",
+  ); // only Claude Code fills it in
   out.set(`${target}/SKILL.md`, `---\n${head.join("\n")}\n---\n\n<!-- ${note(file)} -->\n\n${text}\n`);
   if (fields["disable-model-invocation"] === "true")
     out.set(`${target}/agents/openai.yaml`, `# ${note(file)}\npolicy:\n  allow_implicit_invocation: false\n`);
