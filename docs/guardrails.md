@@ -24,7 +24,7 @@ The same git-guard hook runs in both (`.codex/hooks.json`, `.agents/hooks.json`)
 - **Codex, blocked:** the hook's blocked list above. Its sandbox also keeps commands offline and away from `.git`.
 - **Codex, needs your approval:** `.codex/rules/git-guard.rules` asks for push, merge, rebase and the rest of the approval list. Rules only match the start of a plain command, so the hook blocks any other form and says to run it plainly. `codex exec` can't ask, so it refuses. `.codex/config.toml` makes sure you are asked, not another model.
 - **Codex, pre-approved:** `git add`, `git commit` and the scripts in `.codex/rules/project.rules`. They run outside the sandbox, so list only this project's own scripts there.
-- **Antigravity:** same blocked and approval lists, written from its documentation and **not tested**. If the hook fails to run, Antigravity carries on without it. Nothing stops it from starting `/build` or `/deploy` by itself except the instruction in AGENTS.md.
+- **Antigravity:** same blocked and approval lists, written from its documentation and **not tested**. If the hook fails to run, Antigravity carries on without it. Nothing stops it from starting `/deploy` by itself except the instruction in AGENTS.md.
 
 ## Merging into local main
 
@@ -37,6 +37,7 @@ You can also approve a single run with `/review-integrate merge`.
 
 ## Instructions only (not enforced)
 
+- "Only the user starts `/deploy`" and the other skills listed in AGENTS.md. Claude Code and Codex don't offer these skills to the agent, but it could still open the file and follow it. Pushing, merging and deleting ask you either way.
 - File ownership in parallel mode. Worktrees keep checkouts separate, and review-integrate checks each diff against its owned paths. Agents could still edit other files.
 - "Ask before major changes." Rely on reviewing plans and diffs.
 
