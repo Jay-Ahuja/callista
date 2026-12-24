@@ -179,15 +179,274 @@ prefix_rule(
 prefix_rule(
     pattern = ["vercel","--prod"],
     decision = "prompt",
-    justification = "Leaves your machine.",
+    justification = "Deploys to production.",
     match = ["vercel --prod"],
 )
 
 prefix_rule(
     pattern = ["vercel","deploy","--prod"],
     decision = "prompt",
-    justification = "Leaves your machine.",
+    justification = "Deploys to production.",
     match = ["vercel deploy --prod"],
+)
+
+prefix_rule(
+    pattern = ["vercel","--target","production"],
+    decision = "prompt",
+    justification = "Deploys to production.",
+    match = ["vercel --target production"],
+)
+
+prefix_rule(
+    pattern = ["vercel","--target=production"],
+    decision = "prompt",
+    justification = "Deploys to production.",
+    match = ["vercel --target=production"],
+)
+
+prefix_rule(
+    pattern = ["vercel","promote"],
+    decision = "prompt",
+    justification = "Deploys to production.",
+    match = ["vercel promote"],
+)
+
+prefix_rule(
+    pattern = ["vercel","rollback"],
+    decision = "prompt",
+    justification = "Deploys to production.",
+    match = ["vercel rollback"],
+)
+
+prefix_rule(
+    pattern = ["netlify","deploy","--prod"],
+    decision = "prompt",
+    justification = "Deploys to production.",
+    match = ["netlify deploy --prod"],
+)
+
+prefix_rule(
+    pattern = ["fly","deploy"],
+    decision = "prompt",
+    justification = "Deploys to production.",
+    match = ["fly deploy"],
+)
+
+prefix_rule(
+    pattern = ["flyctl","deploy"],
+    decision = "prompt",
+    justification = "Deploys to production.",
+    match = ["flyctl deploy"],
+)
+
+prefix_rule(
+    pattern = ["wrangler","deploy"],
+    decision = "prompt",
+    justification = "Deploys to production.",
+    match = ["wrangler deploy"],
+)
+
+prefix_rule(
+    pattern = ["wrangler","pages","deploy"],
+    decision = "prompt",
+    justification = "Deploys to production.",
+    match = ["wrangler pages deploy"],
+)
+
+prefix_rule(
+    pattern = ["firebase","deploy"],
+    decision = "prompt",
+    justification = "Deploys to production.",
+    match = ["firebase deploy"],
+)
+
+prefix_rule(
+    pattern = ["railway","up"],
+    decision = "prompt",
+    justification = "Deploys to production.",
+    match = ["railway up"],
+)
+
+prefix_rule(
+    pattern = ["npx","vercel","--prod"],
+    decision = "prompt",
+    justification = "Deploys to production.",
+    match = ["npx vercel --prod"],
+)
+
+prefix_rule(
+    pattern = ["npx","vercel","deploy","--prod"],
+    decision = "prompt",
+    justification = "Deploys to production.",
+    match = ["npx vercel deploy --prod"],
+)
+
+prefix_rule(
+    pattern = ["npx","vercel","--target","production"],
+    decision = "prompt",
+    justification = "Deploys to production.",
+    match = ["npx vercel --target production"],
+)
+
+prefix_rule(
+    pattern = ["npx","vercel","--target=production"],
+    decision = "prompt",
+    justification = "Deploys to production.",
+    match = ["npx vercel --target=production"],
+)
+
+prefix_rule(
+    pattern = ["npx","vercel","promote"],
+    decision = "prompt",
+    justification = "Deploys to production.",
+    match = ["npx vercel promote"],
+)
+
+prefix_rule(
+    pattern = ["npx","vercel","rollback"],
+    decision = "prompt",
+    justification = "Deploys to production.",
+    match = ["npx vercel rollback"],
+)
+
+prefix_rule(
+    pattern = ["npx","netlify","deploy","--prod"],
+    decision = "prompt",
+    justification = "Deploys to production.",
+    match = ["npx netlify deploy --prod"],
+)
+
+prefix_rule(
+    pattern = ["npx","fly","deploy"],
+    decision = "prompt",
+    justification = "Deploys to production.",
+    match = ["npx fly deploy"],
+)
+
+prefix_rule(
+    pattern = ["npx","flyctl","deploy"],
+    decision = "prompt",
+    justification = "Deploys to production.",
+    match = ["npx flyctl deploy"],
+)
+
+prefix_rule(
+    pattern = ["npx","wrangler","deploy"],
+    decision = "prompt",
+    justification = "Deploys to production.",
+    match = ["npx wrangler deploy"],
+)
+
+prefix_rule(
+    pattern = ["npx","wrangler","pages","deploy"],
+    decision = "prompt",
+    justification = "Deploys to production.",
+    match = ["npx wrangler pages deploy"],
+)
+
+prefix_rule(
+    pattern = ["npx","firebase","deploy"],
+    decision = "prompt",
+    justification = "Deploys to production.",
+    match = ["npx firebase deploy"],
+)
+
+prefix_rule(
+    pattern = ["npx","railway","up"],
+    decision = "prompt",
+    justification = "Deploys to production.",
+    match = ["npx railway up"],
+)
+
+prefix_rule(
+    pattern = ["npm","run","deploy"],
+    decision = "prompt",
+    justification = "Deploys to production.",
+    match = ["npm run deploy"],
+)
+
+prefix_rule(
+    pattern = ["npm","run","deploy:prod"],
+    decision = "prompt",
+    justification = "Deploys to production.",
+    match = ["npm run deploy:prod"],
+)
+
+prefix_rule(
+    pattern = ["npm","run","deploy:production"],
+    decision = "prompt",
+    justification = "Deploys to production.",
+    match = ["npm run deploy:production"],
+)
+
+prefix_rule(
+    pattern = ["pnpm","run","deploy"],
+    decision = "prompt",
+    justification = "Deploys to production.",
+    match = ["pnpm run deploy"],
+)
+
+prefix_rule(
+    pattern = ["pnpm","run","deploy:prod"],
+    decision = "prompt",
+    justification = "Deploys to production.",
+    match = ["pnpm run deploy:prod"],
+)
+
+prefix_rule(
+    pattern = ["pnpm","run","deploy:production"],
+    decision = "prompt",
+    justification = "Deploys to production.",
+    match = ["pnpm run deploy:production"],
+)
+
+prefix_rule(
+    pattern = ["yarn","run","deploy"],
+    decision = "prompt",
+    justification = "Deploys to production.",
+    match = ["yarn run deploy"],
+)
+
+prefix_rule(
+    pattern = ["yarn","run","deploy:prod"],
+    decision = "prompt",
+    justification = "Deploys to production.",
+    match = ["yarn run deploy:prod"],
+)
+
+prefix_rule(
+    pattern = ["yarn","run","deploy:production"],
+    decision = "prompt",
+    justification = "Deploys to production.",
+    match = ["yarn run deploy:production"],
+)
+
+prefix_rule(
+    pattern = ["bun","run","deploy"],
+    decision = "prompt",
+    justification = "Deploys to production.",
+    match = ["bun run deploy"],
+)
+
+prefix_rule(
+    pattern = ["bun","run","deploy:prod"],
+    decision = "prompt",
+    justification = "Deploys to production.",
+    match = ["bun run deploy:prod"],
+)
+
+prefix_rule(
+    pattern = ["bun","run","deploy:production"],
+    decision = "prompt",
+    justification = "Deploys to production.",
+    match = ["bun run deploy:production"],
+)
+
+prefix_rule(
+    pattern = ["yarn","deploy"],
+    decision = "prompt",
+    justification = "Deploys to production.",
+    match = ["yarn deploy"],
 )
 
 prefix_rule(

@@ -5,6 +5,8 @@ description: After a session or milestone, find what slowed the work down or let
 
 <!-- Generated from .claude/skills/retro/SKILL.md by scripts/agent-files.mjs. Edit that file, not this one. -->
 
+**Only the user starts this skill.** If they didn't type its name, stop here and reply with the command to type.
+
 Retro on: (the text typed after this skill's name, or the request you started it for)
 
 The goal isn't a diary. It's to change the environment so the same problem can't cost time again.

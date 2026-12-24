@@ -5,6 +5,8 @@ description: Parallel mode, step 2 — implement one task file inside its own wo
 
 <!-- Generated from .claude/skills/implement-task/SKILL.md by scripts/agent-files.mjs. Edit that file, not this one. -->
 
+**Only the user starts this skill.** If they didn't type its name, stop here and reply with the command to type.
+
 Task file: (the text typed after this skill's name, or the request you started it for)
 
 1. **Read and check your setup.**

@@ -239,8 +239,7 @@ test("Codex: never answers ask, which it ignores and then runs the command", () 
 });
 
 test("Codex: every rule has a plain command that reaches it, and the guard agrees it needs approval", () => {
-  // git merge is a rule of its own (settings.json asks for it in Claude Code too); the guard has no opinion on it.
-  for (const { example } of CODEX_PROMPT.filter((r) => r.pattern.join(" ") !== "git merge")) {
+  for (const { example } of CODEX_PROMPT) {
     assert.equal(codex(example), undefined, example);
     assert.equal(codex(`(${example})`)?.permissionDecision, "deny", `(${example})`);
   }
@@ -277,6 +276,42 @@ test("Antigravity: answers in its own format", () => {
 // without asking, and so did `codex exec`. With it, the session asked, and `codex exec` answered "approval request failed".
 test("Codex: approvals go to a person, not to another model", () => {
   assert.match(read(ROOT, ".codex/config.toml"), /^approvals_reviewer = "user"$/m);
+});
+
+// What happens with the same command in each agent. In Claude Code a merge is settings.json's to ask about, so that the
+// opt-in in docs/guardrails.md (merge without asking) can turn it off there.
+test("the same commands need approval in every agent", () => {
+  const settings = JSON.parse(read(ROOT, ".claude/settings.json")).permissions.ask;
+  const claude = (command) => {
+    const byHook = hook("claude", { tool_name: "Bash", tool_input: { command }, cwd: "/w/app" });
+    const bySettings = settings.includes(`Bash(${command.split(" ", 2).join(" ")}:*)`);
+    return byHook?.hookSpecificOutput.permissionDecision ?? (bySettings ? "ask" : "none");
+  };
+  const inCodex = (command) => {
+    const words = command.split(" ");
+    const byRule = CODEX_PROMPT.some(({ pattern }) => pattern.every((w, i) => words[i] === w));
+    return codex(command)?.permissionDecision ?? (byRule ? "ask" : "none");
+  };
+  const inAntigravity = (CommandLine) =>
+    antigravity("run_command", { CommandLine })?.decision.replace("force_ask", "ask") ?? "none";
+  const same = (command, want) =>
+    assert.deepEqual(
+      { claude: claude(command), codex: inCodex(command), antigravity: inAntigravity(command) },
+      { claude: want, codex: want, antigravity: want },
+      command,
+    );
+  for (const { example } of CODEX_PROMPT) same(example, "ask");
+  for (const c of ["git push --force", "git commit --no-verify -m x", "cat .env", "rm -rf .git"])
+    same(c, "deny");
+  for (const c of ["git status", "npm test", "vercel", "npm run build", "git switch main"]) same(c, "none");
+});
+
+test("a skill only the user may start says so at the top, for an agent that opens the file itself", () => {
+  for (const s of fs.readdirSync(path.join(ROOT, ".claude/skills"))) {
+    const text = read(ROOT, `.claude/skills/${s}/SKILL.md`);
+    const userOnly = /^disable-model-invocation: true$/m.test(text);
+    assert.equal(/\n---\n\n\*\*Only the user starts this skill\.\*\*/.test(text), userOnly, s);
+  }
 });
 
 test("every agent's config runs the guard with its own name", () => {

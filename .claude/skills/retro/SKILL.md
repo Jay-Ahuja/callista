@@ -5,6 +5,8 @@ argument-hint: "[since <commit or date> — defaults to this session, else the l
 disable-model-invocation: true
 ---
 
+**Only the user starts this skill.** If they didn't type its name, stop here and reply with the command to type.
+
 Retro on: $ARGUMENTS
 
 The goal isn't a diary. It's to change the environment so the same problem can't cost time again.

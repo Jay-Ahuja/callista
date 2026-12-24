@@ -47,6 +47,6 @@ It says which way it picked. If you disagree, say so, or type the command yourse
 ## What to expect
 
 - Codex's sandbox has no network and can't write to `.git`. Commits, and this project's own scripts listed in `.codex/rules/project.rules`, run outside it without asking. Anything else that needs more, such as `npm install`, asks you.
-- It asks before a push, a merge or a recursive delete, but only for a plain command. When the risky part is inside a longer line (`cd app && git push`), git-guard blocks it and tells Codex to run it by itself, so you get asked.
+- It asks before a push, a merge, a production deploy or a recursive delete, but only for a plain command. When the risky part is inside a longer line (`cd app && git push`), git-guard blocks it and tells Codex to run it by itself, so you get asked.
 - `codex exec` can't ask anyone, so it refuses those commands.
 - `.codex/config.toml` sends approvals to you. Without it, Codex may let another model approve them; in our test that model let `rm -rf` through without a prompt.

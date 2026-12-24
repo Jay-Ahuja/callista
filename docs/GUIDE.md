@@ -30,14 +30,14 @@ Nothing about this changes what needs your approval: plans for big changes, merg
 
 The same rules, skills and reviewer are set up for all three. Commands are written `/build` here; in Codex, type `$build`.
 
-|                                                  | Claude Code                          | Codex                                     | Antigravity (Google)                  |
-| ------------------------------------------------ | ------------------------------------ | ----------------------------------------- | ------------------------------------- |
-| Start it                                         | `claude`                             | `codex`                                   | `agy`                                 |
-| Test, UI and backend rules                       | load by themselves                   | AGENTS.md tells it to read them           | AGENTS.md tells it to read them       |
-| Leaves `/deploy` and the other big ones to you   | not offered them, and is told not to | not offered them, and is told not to      | is told not to                        |
-| Force-push, `--no-verify`, printing `.env` files | blocked                              | blocked, **after the setup below**        | blocked, but not if the hook crashes  |
-| Push, merge, `reset --hard`, recursive deletes   | asks you                             | asks you, **after the setup below**       | asks you                              |
-| How well it's tested                             | used on real projects                | tried in real sessions, codex-cli 0.180.0 | **not tested**: written from its docs |
+|                                                                    | Claude Code                          | Codex                                     | Antigravity (Google)                  |
+| ------------------------------------------------------------------ | ------------------------------------ | ----------------------------------------- | ------------------------------------- |
+| Start it                                                           | `claude`                             | `codex`                                   | `agy`                                 |
+| Test, UI and backend rules                                         | load by themselves                   | AGENTS.md tells it to read them           | AGENTS.md tells it to read them       |
+| Leaves `/deploy` and the other big ones to you                     | not offered them, and is told not to | not offered them, and is told not to      | is told not to                        |
+| Force-push, `--no-verify`, printing `.env` files                   | blocked                              | blocked, **after the setup below**        | blocked, but not if the hook crashes  |
+| Push, merge, production deploys, recursive deletes, `reset --hard` | asks you                             | asks you, **after the setup below**       | asks you                              |
+| How well it's tested                                               | used on real projects                | tried in real sessions, codex-cli 0.180.0 | **not tested**: written from its docs |
 
 ### Codex: do this once per project
 
