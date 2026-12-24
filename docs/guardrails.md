@@ -39,9 +39,13 @@ You can also approve a single run with `/review-integrate merge`.
 
 A different model can catch what the first one missed. `/build` can ask Codex to review what Claude Code built, or the other way round.
 
-- [ ] After its own reviewer, `/build` also runs `scripts/cross-review.mjs`. _(Off by default: **it sends the change, and any project file the reviewer opens, to the other agent's company,** and uses that account's quota. Both agents must be installed and signed in.)_
+- [ ] After its own reviewer, `/build` also runs `scripts/cross-review.mjs`. _(Off by default: **it sends your code to the other agent's company,** and uses that account's quota. Both agents must be installed and signed in.)_
 
-For a single run, ask for it: "and have Codex review it". The other agent can read the project but gets no editing tools, and the script says so if a file changed anyway.
+For a single run, ask for it: "and have Codex review it".
+
+- **It can't change your project.** The other agent works in a throwaway copy, without a remote, that is deleted afterwards.
+- **The copy has** your code and uncommitted work. **It leaves out** ignored files and any uncommitted `.env` file.
+- **What it can read:** Claude Code's file tools are kept inside the copy. Codex can't write anything, but it can read any file your account can, as it always can.
 
 ## Instructions only (not enforced)
 

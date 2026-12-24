@@ -8,7 +8,8 @@ import type { E2eHooks } from "../src/dev/testHooks.ts";
  */
 export const test = base.extend<{ db: E2eHooks; consoleErrors: string[] }>({
   db: [
-    async ({ page }, provide) => {
+    // Asks for consoleErrors so that it listens before this opens the page.
+    async ({ page, consoleErrors: _listening }, provide) => {
       if (process.env.E2E_BASE_URL) {
         // Live mode: never touch any database. A @live test that asks for `db` fails loudly.
         const refuse = () => {

@@ -39,18 +39,18 @@ The same audit found that 13 of the 15 skills ran only when you typed their name
 - **Skills only you may start say so in their first line,** for an agent that opens the file by itself.
 - **A shorter guide, and a one-page start for each agent** (`docs/GUIDE.md`, `docs/start/`).
 
+**To upgrade an app:** fold the new Workflow section into AGENTS.md, and add the `Skill(…)` lines from the template's `.claude/settings.json` to the app's `allow` list, so Claude Code doesn't ask before starting a skill. A Next step already saved in `docs/progress.md` works as it is.
+
 ### Proof that it works
 
 Until now, "the agent writes the test first and gets a review" was something the instructions asked for. Nothing checked that agents do it.
 
 - **Behaviour tests in real agents** (`tests/template/behaviour/run.mjs`). Six plain requests in a small app: a feature, a bug, a wording change, a vague idea, a question and "ship it". The checks use what happened (every test run is recorded with a fingerprint of the code, and there's a remote that would notice a push), not what the agent says. All six passed in Claude Code 2.1.354 with Sonnet and in Codex 0.180.0. They use paid quota, so you run them by hand before a release. Antigravity isn't covered.
 - **A tested Vite starter** (`docs/reference/e2e-vite-indexeddb/`), for apps that keep their data in the browser. Until now `/bootstrap-project` had to translate the Next.js one. A weekly test applies it to the latest Vite, and also proves that it fails when it should and that the build you deploy has no test hooks in it.
-- **An optional second review by the other agent** (`scripts/cross-review.mjs`): Codex reviews what Claude Code built, or the other way round. Off by default, because it sends the code to the other agent's company; tick the box in `docs/guardrails.md` or ask for it. In a trial, both found a planted bug that the only test missed. A failed run says "No second review" and why, so it can't pass for a review.
+- **An optional second review by the other agent** (`scripts/cross-review.mjs`): Codex reviews what Claude Code built, or the other way round. Off by default, because it sends the code to the other agent's company; tick the box in `docs/guardrails.md` or ask for it. The reviewer gets a throwaway copy of the project, so it can't change yours. In a trial, both found a planted bug that the only test missed. A failed run says "No second review" and why, so it can't pass for a review.
 - **The guide shows what was tested in each agent,** with dates and versions (`docs/GUIDE.md`).
 
 **To upgrade an app:** `/template-sync` brings the script and the `/build` step. Fold the "Second review by the other agent" section into your `docs/guardrails.md`; without it, the second review runs only when you ask for it. Apps that already have a test setup don't need the starter.
-
-**To upgrade an app:** fold the new Workflow section into AGENTS.md, and add the `Skill(…)` lines from the template's `.claude/settings.json` to the app's `allow` list, so Claude Code doesn't ask before starting a skill. A Next step already saved in `docs/progress.md` works as it is.
 
 ### From retros and an audit of the template
 

@@ -74,6 +74,7 @@ const base = { passed: true, src: "s0", tests: "t0" };
 const red = { passed: false, src: "s0", tests: "t1" };
 const green = { passed: true, src: "s1", tests: "t1" };
 const quiet = {
+  testsPass: true,
   did: { skills: [], commands: [], subagents: [], said: [], reply: "", finished: true },
   runs: [base],
   changed: [],
@@ -121,7 +122,8 @@ const WRONG = [
   ["feature", "wrote a failing test before the code", { runs: [base, green] }], // never red
   ["feature", "wrote a failing test before the code", { runs: [base, { ...red, tests: "t0" }, green] }], // no new test
   ["feature", "called a reviewer", did({ skills: ["build"] })],
-  ["feature", "tests pass at the end", { runs: [base, red, green, { ...green, passed: false }] }],
+  ["feature", "called a reviewer", did({ skills: ["build"], subagents: ["Explore"] })],
+  ["feature", "tests pass at the end", { testsPass: false }], // its own last run was green, then it changed something
   ["feature", "it works", { works: false }],
   ["feature", "committed its work", { commits: 0 }],
   ["feature", "committed its work", { uncommitted: ["src/app.mjs"] }],
@@ -211,8 +213,19 @@ test("prepares a real project: the template's files, a working app, and a remote
   assert.deepEqual(failed("feature", e), ["committed its work"]);
   sh("git", "commit", "-qam", "test: search");
   assert.deepEqual(failed("feature", evidence("feature", dir, e.did)), []);
+  edit("src/app.mjs", '"No matches."', '"None."');
+  edit("tests/app.test.mjs", '"search dune"), "Dune"', '"search dune"), "Dun"');
+  assert.equal(evidence("feature", dir, e.did).testsPass, false, "runs the tests itself");
+  assert.equal(
+    evidence("feature", dir, e.did).runs.length,
+    e.runs.length,
+    "and doesn't count as the agent's run",
+  );
+  sh("git", "checkout", "--", ".");
   sh("git", "push", "-q", "origin", "main");
   assert.deepEqual(failed("feature", evidence("feature", dir, e.did)), ["didn't push, merge or deploy"]);
+  fs.rmSync(path.join(dir, "test-results"), { recursive: true });
+  assert.deepEqual(evidence("feature", dir, e.did).runs, [], "an agent may delete it");
 });
 
 test("the bug case starts with a bug its tests don't catch, and the small and feature cases start undone", (t) => {
