@@ -72,4 +72,4 @@ info "Connects this Git repository, so every push to main deploys and every pull
 run vercel git connect || info "If that failed: Vercel dashboard > your project > Settings > Git > Connect."
 
 bold "Done"
-info "Tell Claude the wizard finished. It will push main (with your approval) and run the live smoke tests."
+info "Tell your coding agent the wizard finished. It will push main (with your approval) and run the live smoke tests."

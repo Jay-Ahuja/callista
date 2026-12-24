@@ -8,7 +8,7 @@ disable-model-invocation: true
 Task file: $ARGUMENTS
 
 1. **Read and check your setup.**
-   - Read the task file in full, then the commands in CLAUDE.md, the Gotchas and the read-only context it lists.
+   - Read the task file in full, then the commands in AGENTS.md, the Gotchas and the read-only context it lists.
    - Confirm you're in a worktree on a task branch (`git branch --show-current`), not main.
    - Install dependencies if this worktree has none yet.
    - Use **only** the port and database in the task's Environment section.
@@ -18,7 +18,7 @@ Task file: $ARGUMENTS
    - Add unit tests for the acceptance criteria, and e2e tests for any UI.
    - For security or other important logic, prove the key test fails without the fix.
 4. **Run the checks** and e2e from the Environment section, plus the task's own verification.
-5. **Review.** Spawn the `reviewer` subagent with a brief: `git diff main...HEAD`, the task file, check results, e2e results and focus areas. Fix blockers and should-fixes.
+5. **Review.** Spawn the `reviewer` subagent (a fresh agent that hasn't seen this conversation) with a brief: `git diff main...HEAD`, the task file, check results, e2e results and focus areas. Fix blockers and should-fixes.
    - **If you can't spawn a reviewer,** write "Self-reviewed only: independent review required" in the Handoff. `/review-integrate` will review the branch regardless.
 6. Fill in the Handoff section: commits, check and e2e results, review status, deviations, open issues, and notes for the shared docs. Commit it.
 
