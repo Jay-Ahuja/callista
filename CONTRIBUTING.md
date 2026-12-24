@@ -12,7 +12,7 @@ Thanks for helping improve the template. One rule matters more than the others: 
 
 1. Open an issue first for anything bigger than a wording fix ("New skill or improvement").
 2. Make the change on a branch. Keep skills short, with numbered steps, a stopping point where the user decides, and a fixed report at the end.
-3. **Verify it in a real app** made from this template (or the Shelf example). Say in the PR what you ran and what happened.
+3. **Verify it in a real app** made from this template (or a copy of [Hanzi Writer](https://github.com/Jay-Ahuja/hanzi-writer)). Say in the PR what you ran and what happened.
 4. Run the template's own checks:
    ```sh
    node scripts/template/check.mjs

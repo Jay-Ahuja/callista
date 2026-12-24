@@ -13,13 +13,13 @@
 
 AI coding agents fail in predictable ways. Each command here exists to stop one of them:
 
-| What goes wrong                               | What stops it                                                                                                                                                        |
-| --------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| It builds something other than what you meant | `/interview` questions you until every decision is made, then writes a spec, before any code                                                                         |
-| It writes code that looks right but isn't     | `/build` writes the test first and proves it fails; a separate reviewer that never saw the code being written checks every change, and runs the browser tests itself |
-| The codebase quietly rots                     | `/architecture-review` every few milestones, and a glossary that keeps names consistent                                                                              |
-| The same mistakes keep coming back            | `/retro` turns each problem into a fix to the rules, skills or tests; `/template-sync` brings those fixes to every app                                               |
-| It does something destructive                 | Permissions, plus a hook that reads the _whole_ command (`git -C . push -f` and `bash -c "…"` don't slip through), plus pre-commit checks it can't skip              |
+| What goes wrong                               | What stops it                                                                                                                                                                                    |
+| --------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| It builds something other than what you meant | `/interview` questions you until every decision is made, then writes a spec, before any code                                                                                                     |
+| It writes code that looks right but isn't     | `/build` writes the test first and proves it fails; a separate reviewer that never saw the code being written checks every change, and runs the browser tests itself                             |
+| The codebase quietly rots                     | `/architecture-review` every few milestones, and a glossary that keeps names consistent                                                                                                          |
+| The same mistakes keep coming back            | `/retro` turns each problem into a fix to the rules, skills or tests; `/template-sync` brings those fixes to every app                                                                           |
+| It does something destructive                 | Permissions, plus a hook that reads a command the way a shell does (`git -C . push -f`, `(git push -f)` and `bash -c "…"` don't slip through), plus pre-commit checks it's blocked from skipping |
 
 ## Quickstart
 
@@ -59,8 +59,8 @@ The full manual is **[docs/GUIDE.md](docs/GUIDE.md)**: one-time setup, every com
 
 ## How it stays trustworthy
 
-- **Checked on real projects.** Every rule here traces back to a real problem found while building an app (see the [CHANGELOG](CHANGELOG.md)). The [Shelf example app](https://github.com/Jay-Ahuja/shelf) shows the whole loop in its git history: bootstrap, builds written test-first, reviewer findings and their fixes, a retro.
-- **The template tests itself.** CI checks every skill's frontmatter, every slash command and file reference, the manifest and the version, plus 53 tests for the git-guard hook, the sync script and the template PR checkout.
+- **Checked on real projects.** Every rule here traces back to a real problem found while building an app (see the [CHANGELOG](CHANGELOG.md)). [Hanzi Writer](https://github.com/Jay-Ahuja/hanzi-writer), an app built with it, shows the whole loop in its [git history](https://github.com/Jay-Ahuja/hanzi-writer/commits/main): the spec, bootstrap, one milestone at a time, reviewer findings and their fixes, retros and architecture reviews.
+- **The template tests itself.** CI checks every skill's frontmatter, every slash command and file reference, the manifest and the version, plus more than 200 tests for the git-guard hook, the sync script and the template PR checkout.
 - **A weekly run against the latest Next.js.** It applies `docs/reference/` to a fresh `create-next-app` and runs everything: checks, build, browser tests twice, live mode and the pre-commit hook. When a framework release breaks something, the badge goes red before your next app does.
 
 ## Scope, honestly

@@ -30,7 +30,7 @@ Idea: $ARGUMENTS
    - **Screenshots:** `npm run screens -- <path> <name> [--seed]` (the reference `screens.mjs`, in `scripts/`), which `/build` uses to save screenshots for the reviewer.
 6. **Wire up the workflow:**
    - Record where the app came from at the top of CLAUDE.md: `Template: <template repo URL> v<contents of VERSION>`. Ask for the URL if the git remote doesn't show it. `/template-sync` and `/retro` use this line.
-   - **Remove the template's own files**, listed under `templateOnly` in `template.json` (its README, contributor docs, template CI, template tests and checks, and `template.json` itself). Write a short README for the app instead: what it is, how to run it (the Commands), and "Built with <template URL>".
+   - **Remove the template's own files**, listed under `templateOnly` in `template.json` (its README, contributor docs, template CI, template tests and checks, `VERSION`, which you just recorded, and `template.json` itself). Write a short README for the app instead: what it is, how to run it (the Commands), and "Built with <template URL>".
    - Fill in the Commands section of CLAUDE.md with exact commands (including `e2e`, `db:seed`, `screens`, and a single `check` that runs lint, typecheck and unit tests).
    - Add those commands to `allow` in .claude/settings.json (e.g. `"Bash(npm run e2e:*)"`, `"Bash(npm run db:seed:*)"`, `"Bash(npm run screens:*)"`, `"Bash(npx playwright:*)"`).
    - Update the `paths:` globs in .claude/rules/ to match the real folder layout.

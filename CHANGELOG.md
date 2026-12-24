@@ -29,6 +29,18 @@ From retros on an app built from this template (a React + Vite SPA with IndexedD
 - **Prettier leaves the spec's Decision log alone** (`docs/specs/TEMPLATE.md`). Changing one cell made the formatter pad every row, so a one-line decision showed up as a 124-line diff. The formatter was doing its job and nothing exempted a table of long prose. `<!-- prettier-ignore -->` now sits directly above it. Specs you already have keep the old behaviour until you add that line.
 - **`testing.md` is tightened to make room** for the data rule under its 720-word cap. Every instruction is kept; a few explanations and examples are shorter.
 
+### Fixed
+
+From an audit of the template itself.
+
+- **`/template-sync` works for apps whose version was never tagged** (`scripts/template-sync.mjs`). Two apps record `v3.4.3`: "Use this template" copies `main`, whose `VERSION` said 3.4.3 for a week, but no such tag was ever made, so the sync stopped with "tag v3.4.3 not found". The script now looks for template commits with that `VERSION` and uses the one whose files agree with the app's the most (28 of 29 for both apps). A version the template never had still stops, and names the closest release. **To upgrade an app that is stuck,** run the template's copy of the script once, because the app's own copy still has the bug: `node <template clone>/scripts/template-sync.mjs --app . --template <template clone>`. The skill now always runs the clone's script.
+- **`/template-sync --apply` no longer crashes when every change is safe** (`scripts/template-sync.mjs`). It wrote its report into a folder that only a conflict or a merged file created. A new test for the fix above found it.
+- **git-guard reads a command the way a shell does** (`.claude/hooks/git-guard.mjs`). It split on `;`, `&&`, `|` and newlines after dropping quotes, so 22 of 23 risky git commands in the audit got past it: `(git push --force)`, `$(…)`, `bash -lc "…"`, `xargs`, `timeout`, `git -c core.hooksPath=/dev/null commit`. It also blocked harmless ones, such as a commit message that mentions `--no-verify`, or deleting a temp clone, which `/bootstrap-project` and `/retro` ask for. The docs said it caught force-pushes "in any spelling"; they now say what it can't see. **New prompts to expect:** `git restore <file>`, `git checkout -- <file>`, `git stash drop`, `rm -r`, `find -delete`, `npm publish`, `gh pr merge`, `vercel --prod`.
+- **The pre-commit hook checks what you commit** (`docs/reference/pre-commit/pre-commit`). It ran Prettier on the working copy, so a badly formatted staged file passed if you had since fixed it without staging, and a good one was blocked by a later edit. It also skipped names with non-ASCII characters and failed on symlinks. **To upgrade an app,** copy the new file over `.githooks/pre-commit`, unless you changed yours.
+- **New apps no longer carry the template's `VERSION`** (`template.json`, `/bootstrap-project`). It wasn't listed as template-only, so every app kept a file that looked like its own version. **To upgrade an app,** delete `VERSION` if the app doesn't use it; the `Template:` line in CLAUDE.md is the record.
+- **`/template-sync` clones into a `mktemp -d` folder** instead of one under `$TMPDIR`, which often isn't set on Linux; the clone then went to the root of the disk.
+- **The README's example app link works.** It pointed at a private repository, a 404 for everyone else. It now points at Hanzi Writer, which is public.
+
 ## [3.6.0] - 2026-12-13
 
 From milestone retros on two apps built from this template (one of them an Electron desktop app), and the release mix-ups around 3.4.2 and 3.5.0.
