@@ -117,7 +117,7 @@ ${gates.map(([x, name]) => t(x - 20, 346, name, "m")).join("")}`,
   );
 }
 
-// --- the five steps ---
+// --- the five commands, and the loop back through /retro ---
 function steps(c) {
   const rows = [
     [
@@ -128,7 +128,7 @@ function steps(c) {
     ],
     [
       "/bootstrap-project",
-      "",
+      "once per app",
       ["A running app with tests,", "sample data and CI"],
       ["Every command passes", "in a fresh clone"],
     ],
@@ -146,20 +146,30 @@ function steps(c) {
     ],
     ["/deploy", "", ["A live URL"], ["You approve the push,", "then live tests pass"]],
   ];
+  const row = ([cmd, note, get, gate], y) =>
+    `${t(58, note ? y : y + 9, cmd, "m")}${note && t(58, y + 19, note, "s mu")}${lines(262, get.length > 1 ? y : y + 9, get)}${lines(482, gate.length > 1 ? y : y + 9, gate, "b")}`;
+  const retro = [
+    "/retro",
+    "after a milestone",
+    ["Fixes to the rules,", "commands and tests"],
+    ["You choose which", "fixes to apply"],
+  ];
   return svg(
-    680,
-    392,
+    704,
+    482,
     760,
-    "Five steps. Interview gives you a spec, and you approve it. Bootstrap gives you a running app, and every command must pass in a fresh clone. Build gives you one tested slice, and a second agent reviews it. Polish checks every screen, and tests must pass again. Deploy gives you a live URL, after you approve the push and live tests pass.",
+    "Five commands and a loop. Interview gives you a spec, and you approve it. Bootstrap gives you a running app, and every command must pass in a fresh clone. Build gives you one tested slice, and a second agent reviews it. Polish checks every screen, and tests must pass again. Deploy gives you a live URL, after you approve the push and live tests pass. Then retro proposes fixes to the rules, commands and tests, you choose which to apply, and the next run starts with them.",
     c,
-    `${t(58, 18, "You run", "s mu")}${t(262, 18, "You get", "s mu")}${t(482, 18, "Before moving on", "s mu")}
-<path d="M20 36V384" stroke="${c.blue}" stroke-width="3"/>
+    `<g transform="translate(24 0)">${t(58, 18, "You run", "s mu")}${t(262, 18, "You get", "s mu")}${t(482, 18, "Before moving on", "s mu")}
+<rect x="42" y="398" width="638" height="76" rx="6" fill="${c.soft}"/>
+<path d="M20 36V436H-16V62" fill="none" stroke="${c.blue}" stroke-width="3" stroke-linejoin="round"/>${arrow("M-16 62 4 62 r", c.blue, 3)}
 ${rows
-  .map(([cmd, note, get, gate], i) => {
+  .map((r, i) => {
     const y = 58 + i * 72;
-    return `${i ? `<path d="M58 ${y - 32}H680" stroke="${c.line}"/>` : ""}<path d="M13 ${y + 20}L27 ${y - 12}" stroke="${c.blue}" stroke-width="7"/>${t(58, note ? y : y + 9, cmd, "m")}${note && t(58, y + 19, note, "s mu")}${lines(262, get.length > 1 ? y : y + 9, get)}${lines(482, gate.length > 1 ? y : y + 9, gate, "b")}`;
+    return `${i ? `<path d="M58 ${y - 32}H680" stroke="${c.line}"/>` : ""}<path d="M13 ${y + 20}L27 ${y - 12}" stroke="${c.blue}" stroke-width="7"/>${row(r, y)}`;
   })
-  .join("\n")}`,
+  .join("\n")}
+${row(retro, 432)}</g>`,
   );
 }
 
