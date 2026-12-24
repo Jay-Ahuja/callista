@@ -39,7 +39,7 @@ Build: $ARGUMENTS
    - anything built differently from the spec (data shape, flow, copy) goes in the spec's Decision log and its text, not only in architecture.md
    - in architecture.md, any new Decision, **Gotcha** (anything that surprised you) or **Assumption** (true now, breaks later)
    - in GLOSSARY.md, any new domain term
-6. **Review.** Spawn the `reviewer` subagent with this brief:
+6. **Review.** Spawn the `reviewer` subagent (a fresh agent that hasn't seen this conversation) with this brief:
    - base commit (from step 1) and the goal, plus the spec path and milestone, if any
    - checks and e2e run, with their actual results
    - the guard list from step 4, with the test that went red for each

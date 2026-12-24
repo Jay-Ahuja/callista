@@ -13,7 +13,7 @@ AI-built code decays fast: every feature adds a little duplication and a few lea
 
 ## 1. Scan (read-only)
 
-For a broad scan, use Explore subagents in parallel if you can start them; if not, use grep, find and git yourself. Then read the hotspots yourself.
+For a broad scan, use read-only subagents in parallel if you can start them; if not, use grep, find and git yourself. Then read the hotspots yourself.
 
 **If an input is missing,** say so in the report and carry on. With no `docs/GLOSSARY.md`, check only for internal consistency (two words for one thing). With no specs, rank payoff against the next step in docs/progress.md and the Assumptions. Look for:
 

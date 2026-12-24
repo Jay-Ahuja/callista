@@ -6,7 +6,7 @@
 //
 // Prints JSON. Success:  {"ok":true,"repo":"owner/name","dir":"/tmp/…","branch":"retro/<app>-<date>","base":"main"}
 // Failure:  {"ok":false,"reason":"<code>","message":"…"}, exit 1. Reasons, each meaning "keep the notes file instead":
-//   no-template-line  CLAUDE.md has no "Template: <url> vX.Y.Z" line
+//   no-template-line  AGENTS.md (or CLAUDE.md) has no "Template: <url> vX.Y.Z" line
 //   not-github        the template isn't a github.com repository
 //   no-gh             the GitHub CLI isn't installed or isn't signed in
 //   no-push-access    the signed-in account can't push to the template (someone else's template)
@@ -40,7 +40,7 @@ const line = ["AGENTS.md", "CLAUDE.md"]
   .map((f) => /Template:\s*(\S+)\s+v\d+\.\d+\.\d+/.exec(fs.readFileSync(f, "utf8")))
   .find(Boolean);
 if (!line)
-  fail("no-template-line", "CLAUDE.md has no 'Template: <url> vX.Y.Z' line, so the template is unknown.");
+  fail("no-template-line", "AGENTS.md has no 'Template: <url> vX.Y.Z' line, so the template is unknown.");
 const gh = /^(?:https:\/\/github\.com\/|git@github\.com:)([\w.-]+)\/([\w.-]+?)(?:\.git)?\/?$/.exec(line[1]);
 if (!gh) fail("not-github", `The template (${line[1]}) isn't a github.com repository.`);
 const repo = `${gh[1]}/${gh[2]}`;
