@@ -1,3 +1,0 @@
-# Generated from .claude/skills/interview/SKILL.md by scripts/agent-files.mjs. Edit that file, not this one.
-policy:
-  allow_implicit_invocation: false

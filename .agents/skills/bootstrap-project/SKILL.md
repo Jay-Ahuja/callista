@@ -5,7 +5,7 @@ description: Set up a new app from this template — scope, stack, scaffolding, 
 
 <!-- Generated from .claude/skills/bootstrap-project/SKILL.md by scripts/agent-files.mjs. Edit that file, not this one. -->
 
-Idea: (the text typed after this skill's name)
+Idea: (the text typed after this skill's name, or the request you started it for)
 
 1. **Spec first.**
    - If an approved spec for this app is in `docs/specs/`, use it and skip the interview.

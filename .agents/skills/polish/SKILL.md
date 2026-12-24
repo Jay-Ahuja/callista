@@ -1,11 +1,11 @@
 ---
 name: polish
-description: Quality pass on the running app before showing it to anyone — screenshots of every state, responsiveness, accessibility, perceived speed, copy and rough edges.
+description: Quality pass on the running app before showing it to anyone — screenshots of every state, responsiveness, accessibility, perceived speed, copy and rough edges. Use when the user wants the app or a screen to look or feel finished.
 ---
 
 <!-- Generated from .claude/skills/polish/SKILL.md by scripts/agent-files.mjs. Edit that file, not this one. -->
 
-Polish: (the text typed after this skill's name) (if empty, the screens touched by recent commits).
+Polish: (the text typed after this skill's name, or the request you started it for) (if empty, the screens touched by recent commits).
 
 1. **Capture every state** with a Playwright spec: create `e2e/polish.spec.ts` or extend it, run it with `npm run e2e`, and seed history with the project's seed helper. For each screen in scope, screenshot:
    - normal, loading, empty and error states
