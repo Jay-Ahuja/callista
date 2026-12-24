@@ -22,5 +22,5 @@ jobs:
       - name: Formatting
         run: >
           npx --yes prettier@3 --config docs/reference/pre-commit/.prettierrc.json --check
-          "*.md" "docs/**/*.md" ".claude/**/*.{md,mjs,json}" ".github/**/*.{yml,md}"
+          "*.md" "docs/**/*.md" ".claude/**/*.{md,mjs,json}" ".agents/**/*.{md,json,yaml}" ".codex/**/*.json" ".github/**/*.{yml,md}"
           "scripts/**/*.mjs" "tests/template/**/*.{mjs,ts,tsx}" "docs/reference/**/*.{ts,mts,mjs,json,yml}"
