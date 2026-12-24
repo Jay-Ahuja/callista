@@ -15,6 +15,30 @@ const rule = (example, justification, length) => ({
   justification,
 });
 
+const HOSTS = [
+  "vercel --prod",
+  "vercel deploy --prod",
+  "vercel --target production",
+  "vercel --target=production",
+  "vercel promote",
+  "vercel rollback",
+  "netlify deploy --prod",
+  "fly deploy",
+  "flyctl deploy",
+  "wrangler deploy",
+  "wrangler pages deploy",
+  "firebase deploy",
+  "railway up",
+];
+const DEPLOYS = [
+  ...HOSTS,
+  ...HOSTS.map((command) => `npx ${command}`),
+  ...["npm", "pnpm", "yarn", "bun"].flatMap((pm) =>
+    ["deploy", "deploy:prod", "deploy:production"].map((script) => `${pm} run ${script}`),
+  ),
+  "yarn deploy",
+];
+
 export const CODEX_PROMPT = [
   rule("git push origin main", why.push, 2),
   rule("git merge feature", "Merges a branch.", 2),
@@ -41,8 +65,7 @@ export const CODEX_PROMPT = [
   rule("pnpm publish", why.publish, 2),
   rule("gh pr merge 3", why.publish, 3),
   rule("gh repo delete app", why.publish, 3),
-  rule("vercel --prod", why.publish, 2),
-  rule("vercel deploy --prod", why.publish, 3),
+  ...DEPLOYS.map((command) => rule(command, "Deploys to production.")),
 ];
 
 // Codex keeps .git read-only in its sandbox. /build commits after each step, so these run outside it without asking.

@@ -33,7 +33,7 @@ A change to the git-guard hook has to hold in every agent's format; `tests/templ
   - `name` must match the folder.
   - `description` says when to use the skill.
   - Quote any value that starts with `[`, or YAML reads it as a list. The check catches this.
-- **Slash commands only you should run** (anything that writes code, merges or deploys) get `disable-model-invocation: true`. **Techniques other skills reuse** get `user-invocable: false` (like `grilling`).
+- **Skills only the user should start** (anything that merges, deploys, restructures the project or opens a pull request) get `disable-model-invocation: true` a place in the "Only the user starts" list in AGENTS.md, and the same first line as the others. **Every other skill** says in its `description` when to use it, gets a row in the Workflow table there, because Codex shows the model only skill names, and a `Skill(<name>)` pair in `.claude/settings.json`. **Techniques other skills reuse** get `user-invocable: false` (like `grilling`).
 - **A user-invoked skill never runs another user-invoked one.** Put the shared part in a background skill instead.
 - **Point at files that exist.** The check fails on a backticked path that doesn't.
 - **Be clear about what's enforced and what's only asked.** If something must never happen, enforce it in `settings.json`, the git-guard hook or CI, not in prose alone.

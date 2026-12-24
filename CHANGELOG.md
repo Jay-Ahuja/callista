@@ -15,7 +15,7 @@ Each entry says what changed and the real problem that prompted it. Apps record 
 An audit asked how well the template works outside Claude Code. In Codex it did nothing: Codex loaded none of the rules, skills or hooks, because they were all in files only Claude Code reads.
 
 - **AGENTS.md holds the instructions now; CLAUDE.md is a one-line import of it.** Every agent reads AGENTS.md. It also lists which rules file covers which code, because only Claude Code loads `.claude/rules/` by itself.
-- **Codex and Antigravity get the skills and the reviewer** (`scripts/agent-files.mjs`). `.claude/` stays the one place you edit; the script writes the copies in `.agents/` and `.codex/`, never touches a file it didn't write, and `--check` fails when a copy is out of date. In Codex, type `$build`; as in Claude Code, only you can start it.
+- **Codex and Antigravity get the skills and the reviewer** (`scripts/agent-files.mjs`). `.claude/` stays the one place you edit; the script writes the copies in `.agents/` and `.codex/`, never touches a file it didn't write, and `--check` fails when a copy is out of date. In Codex, type `$build`.
 - **git-guard answers each agent in its own format** (`--agent codex`, `--agent antigravity`). Codex ignores a hook that says "ask" and runs the command, so there the asking is done by approval rules (`.codex/rules/git-guard.rules`), and the hook blocks any risky command those rules can't see.
 - **In Codex, approvals come to you** (`.codex/config.toml`). In a real session without this setting, another model approved `rm -rf` and nobody was asked.
 - **Tried in real Codex sessions** (codex-cli 0.180.0), not only read about. **Antigravity is untested:** its files follow its documentation. The guide has a table of what each agent enforces.
@@ -27,6 +27,19 @@ An audit asked how well the template works outside Claude Code. In Codex it did 
 3. In AGENTS.md, make "Rules by file" match the app's folders.
 4. Run `node scripts/agent-files.mjs` and commit what it writes.
 5. For Codex: list the app's own scripts in `.codex/rules/project.rules` (`/bootstrap-project` step 6 shows the format), then trust the folder and approve the hook with `/hooks`. Until then Codex runs without any of these protections.
+
+### Plain requests start the right process
+
+The same audit found that 13 of the 15 skills ran only when you typed their name. "Let me delete a book" got no test-first build and no review, and "continue" got a command to paste. In real sessions on an upgraded copy of Hanzi Writer, plain requests started the right skill in 0 of 4 tries before this change.
+
+- **The agent sizes a request and starts** (`AGENTS.md`, Workflow). Small changes are edited, checked and committed. A feature goes to `/build`, a bug to `/debug`, a large or vague idea to `/interview`. It says what it picked, and naming a command still wins.
+- **"Continue" starts the Next step** in `docs/progress.md`. `/handoff` and `/build` write it as "Run: `<command>`".
+- **The agent may start `/build`, `/debug`, `/interview`, `/polish` and `/handoff`.** You still start `/bootstrap-project`, `/deploy`, `/retro`, `/architecture-review`, `/template-sync` and parallel mode. Codex first started `/deploy` when asked to "deploy it", by opening the skill's file; the rule now says to reply with the command and stop. Approvals for plans, merging, pushing and deploying haven't changed.
+- **The same commands need your approval in every agent** (`.claude/hooks/git-guard.mjs`, `.claude/hooks/codex-rules.mjs`). Comparing them showed gaps: Antigravity's guard didn't ask before a merge, Codex blocked `npx vercel --prod` with no way to approve it, and no agent's guard asked before a deploy to anything but Vercel. All three now ask before a merge and before production deploys to Netlify, Fly, Cloudflare, Firebase and Railway, or through a `deploy` script. A test compares the three.
+- **Skills only you may start say so in their first line,** for an agent that opens the file by itself.
+- **A shorter guide, and a one-page start for each agent** (`docs/GUIDE.md`, `docs/start/`).
+
+**To upgrade an app:** fold the new Workflow section into AGENTS.md, and add the `Skill(…)` lines from the template's `.claude/settings.json` to the app's `allow` list, so Claude Code doesn't ask before starting a skill. A Next step already saved in `docs/progress.md` works as it is.
 
 ### From retros and an audit of the template
 

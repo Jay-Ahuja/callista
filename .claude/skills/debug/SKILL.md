@@ -1,8 +1,7 @@
 ---
 name: debug
-description: Find and fix a bug methodically — reproduce, locate the root cause with evidence, lock it in with a test that fails, fix, verify, record the gotcha.
+description: Find and fix a bug methodically — reproduce, locate the root cause with evidence, lock it in with a test that fails, fix, verify, record the gotcha. Use when the user reports something broken, wrong or failing, in plain words or with an error.
 argument-hint: <symptom, error message or steps>
-disable-model-invocation: true
 ---
 
 Bug: $ARGUMENTS

@@ -5,7 +5,9 @@ description: Every few milestones, find where the codebase is decaying (shallow 
 
 <!-- Generated from .claude/skills/architecture-review/SKILL.md by scripts/agent-files.mjs. Edit that file, not this one. -->
 
-Review: (the text typed after this skill's name)
+**Only the user starts this skill.** If they didn't type its name, stop here and reply with the command to type.
+
+Review: (the text typed after this skill's name, or the request you started it for)
 
 AI-built code decays fast: every feature adds a little duplication and a few leaky helpers. This pass finds the **few changes that make the codebase easier to change next time**, not a list of every nitpick.
 

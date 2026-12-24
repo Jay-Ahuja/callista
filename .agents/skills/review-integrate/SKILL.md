@@ -5,7 +5,9 @@ description: Parallel mode, step 3 — independently review finished task branch
 
 <!-- Generated from .claude/skills/review-integrate/SKILL.md by scripts/agent-files.mjs. Edit that file, not this one. -->
 
-Integrate: (the text typed after this skill's name)
+**Only the user starts this skill.** If they didn't type its name, stop here and reply with the command to type.
+
+Integrate: (the text typed after this skill's name, or the request you started it for)
 
 1. List the task branches (`git worktree list`, `git branch`) and match them to docs/tasks/ files. Skip any whose Handoff isn't filled in, and say so.
 2. **Review each branch independently, every time,** even if the task session says it was reviewed. The reviews have no dependencies on each other, so run them in parallel.

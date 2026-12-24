@@ -1,8 +1,7 @@
 ---
 name: polish
-description: Quality pass on the running app before showing it to anyone — screenshots of every state, responsiveness, accessibility, perceived speed, copy and rough edges.
+description: Quality pass on the running app before showing it to anyone — screenshots of every state, responsiveness, accessibility, perceived speed, copy and rough edges. Use when the user wants the app or a screen to look or feel finished.
 argument-hint: "[page, flow or area — defaults to recent changes]"
-disable-model-invocation: true
 ---
 
 Polish: $ARGUMENTS (if empty, the screens touched by recent commits).
