@@ -6,10 +6,10 @@
 //
 // The brief is the one the reviewer subagent gets: goal, spec, checks and their results, focus areas. Prints the review.
 // The agent gets a throwaway copy of the project, so nothing it does there can change yours. The copy has your
-// uncommitted work, but no ignored files and no uncommitted .env files.
+// uncommitted work, but no ignored files and no uncommitted changes to .env files.
 // It sends the change to that agent's company, and uses that account's quota.
 // Exits 1 with "No second review." and the reason when there wasn't one; never report that as a review.
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -29,8 +29,14 @@ process.on("uncaughtException", (e) => stop(e.message));
 const MINUTES = Number(process.env.CROSS_REVIEW_MINUTES ?? 8); // under the 10 an agent's shell allows a command
 if (!(MINUTES > 0)) stop("CROSS_REVIEW_MINUTES must be a number of minutes.");
 
+// Without the GIT_ variables that a Git hook sets: they would point these commands, and the agent, at your project.
+const env = Object.fromEntries(
+  Object.entries(process.env).filter(([k]) => !/^GIT_(?!CONFIG_GLOBAL|CONFIG_SYSTEM)/.test(k)),
+);
+env.GIT_LFS_SKIP_SMUDGE = "1"; // the copy keeps large files as pointers
+delete env.CLAUDECODE; // claude won't start inside another claude session
 const run = (cmd, cmdArgs, options) =>
-  spawnSync(cmd, cmdArgs, { encoding: "utf8", maxBuffer: 256 * 1024 * 1024, ...options });
+  spawnSync(cmd, cmdArgs, { encoding: "utf8", maxBuffer: 256 * 1024 * 1024, env, ...options });
 const git = (cwd, ...a) => {
   const r = run("git", a, { cwd });
   if (r.status !== 0) stop(`git ${a[0]} failed: ${r.stderr.trim()}`);
@@ -53,62 +59,98 @@ if (version.status !== 0) stop(`${agent} isn't installed, or doesn't start.`);
 
 // --- the copy ---
 const temp = fs.mkdtempSync(path.join(os.tmpdir(), "cross-review-"));
-process.on("exit", () => fs.rmSync(temp, { recursive: true, force: true }));
+let child;
+const kill = () => {
+  try {
+    process.kill(-child.pid, "SIGKILL"); // the agent and whatever it started
+  } catch {} // not started, or ended already
+};
+process.on("exit", () => {
+  kill();
+  fs.rmSync(temp, { recursive: true, force: true, maxRetries: 3 });
+});
+for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(signal, () => stop("It was stopped."));
 const copy = path.join(temp, path.basename(project));
-git(project, "clone", "--quiet", "--no-hardlinks", "--no-checkout", project, copy);
+git(project, "clone", "--quiet", "--no-hardlinks", project, copy);
 git(copy, "remote", "remove", "origin");
-git(copy, "reset", "--quiet");
+// The last commit is there now. Add what Git says has changed since, not the files themselves: those can differ from
+// what's stored without being a change (line endings, filters, submodules, sparse checkouts).
 const list = (...a) =>
-  git(project, "ls-files", "-z", ...a)
+  git(project, ...a, "-z")
     .split("\0")
     .filter(Boolean);
 const secret = (f) => /^\.env(\.|$)/.test(path.basename(f)) && !f.endsWith(".example");
-for (const f of [...list(), ...list("--others", "--exclude-standard").filter((f) => !secret(f))]) {
-  const from = path.join(project, f);
-  const stat = fs.lstatSync(from, { throwIfNoEntry: false });
-  if (!stat || stat.isDirectory()) continue; // deleted, or another repository inside this one
+// The options undo settings that would make a patch Git can't read back.
+const DIFF = ["diff", "--no-color", "--no-ext-diff", "--no-textconv", "--no-renames", "--no-relative"].concat(
+  "--src-prefix=a/",
+  "--dst-prefix=b/",
+);
+const patch = path.join(temp, "uncommitted.patch");
+const secrets = list("diff", "--name-only", "--no-renames", "HEAD").filter(secret);
+git(
+  project,
+  ...DIFF,
+  "--binary",
+  `--output=${patch}`,
+  "HEAD",
+  "--",
+  ".",
+  ...secrets.map((f) => `:(exclude,literal)${f}`),
+);
+if (fs.statSync(patch).size) git(copy, "apply", "--index", "--whitespace=nowarn", patch);
+for (const f of list("ls-files", "--others", "--exclude-standard").filter(
+  (f) => !secret(f) && !f.endsWith("/"),
+)) {
   fs.mkdirSync(path.dirname(path.join(copy, f)), { recursive: true });
-  fs.cpSync(from, path.join(copy, f), { verbatimSymlinks: true });
+  // recursive: or a link to a folder is refused. "/" at the end, skipped above, is another repository inside this one.
+  fs.cpSync(path.join(project, f), path.join(copy, f), { recursive: true, verbatimSymlinks: true });
 }
-git(copy, "add", "--all"); // so `git diff` shows new files too
-if (!git(copy, "diff", "--name-only", commit)) stop(`nothing changed since ${base}.`);
+git(copy, "add", "--all"); // so the diff shows new files too
+// The change goes in files, so the agent needs no shell to see it.
+const notes = path.join(copy, ".second-review");
+fs.mkdirSync(notes);
+git(copy, ...DIFF, "--cached", "--unified=10", `--output=${path.join(notes, "change.diff")}`, commit);
+if (!fs.statSync(path.join(notes, "change.diff")).size) stop(`nothing changed since ${base}.`);
+fs.writeFileSync(
+  path.join(notes, "commits.txt"),
+  git(copy, "log", "--stat", "--no-color", `${commit}..HEAD`),
+);
 
 // --- the review ---
 const prompt = `${instructions}
 
 You are the second reviewer, and you can only read. You can't run the checks or the app here, so go by the results in the brief and list what you couldn't verify. Don't start a skill or another agent. Start your reply with "Verdict: ship" or "Verdict: fix first".
 
-Base commit: ${commit}. See the change with \`git diff ${commit}\`, not with \`...HEAD\`: some of it may not be committed yet.
+Base commit: ${commit}. The whole change is in .second-review/change.diff, and its commits in .second-review/commits.txt. Read those instead of running git; the project's files around them are as they are after the change.
 
 Brief:
 
 ${brief}
 `;
 const replyFile = path.join(temp, "reply.md");
-const READ = ["Read", "Grep", "Glob", ...["diff", "log", "show", "status"].map((c) => `Bash(git ${c}:*)`)];
 const command =
   agent === "codex"
     ? ["exec", "-s", "read-only", "--ephemeral", "--ignore-user-config", "-o", replyFile, "-"]
     : // Restricted: no settings files, so nothing you or the project pre-approved, and no reading outside the copy.
       ["-p", "--restricted", "--strict-mcp-config", "--no-session-persistence"]
-        .concat("--tools", "Read,Grep,Glob,Bash")
-        .concat("--allowedTools", READ);
-const env = { ...process.env };
-delete env.CLAUDECODE; // claude won't start inside another claude session
-const r = run(agent, command, {
-  cwd: copy,
-  input: prompt,
-  env,
-  timeout: MINUTES * 60_000,
-  killSignal: "SIGKILL",
-});
-if (r.error?.code === "ETIMEDOUT") stop(`${agent} took longer than ${MINUTES} minutes.`);
+        .concat("--tools", "Read,Grep,Glob")
+        .concat("--allowedTools", "Read", "Grep", "Glob");
+// In a process group of its own, which kill() stops.
+child = spawn(agent, command, { cwd: copy, env, detached: true });
+setTimeout(() => stop(`${agent} took longer than ${MINUTES} minutes.`), MINUTES * 60_000).unref();
+let stdout = "";
+let stderr = "";
+child.stdout.setEncoding("utf8").on("data", (text) => (stdout += text));
+child.stderr.setEncoding("utf8").on("data", (text) => (stderr += text));
+child.stdin.on("error", () => {}); // it stopped before reading everything; its exit code says why
+child.stdin.end(prompt);
+const status = await new Promise((resolve) => child.on("close", resolve));
 const reply = (
-  agent === "codex" && fs.existsSync(replyFile) ? fs.readFileSync(replyFile, "utf8") : r.stdout
+  agent === "codex" && fs.existsSync(replyFile) ? fs.readFileSync(replyFile, "utf8") : stdout
 ).trim();
-if (r.status !== 0) stop(`${agent} stopped with an error:\n${(r.stderr || reply).trim().slice(-1500)}`);
-// "I can't give a verdict" isn't one, and neither is the "ship / fix first" from the instructions.
-if (!/\bverdict\b[^a-z0-9]*(ship|fix first)\b(?!\W*\/)/i.test(reply))
+if (status !== 0) stop(`${agent} stopped with an error:\n${(stderr || reply).trim().slice(-1500)}`);
+// It has to start a line and make a choice: "I can't give a verdict" and "Verdict: ship or fix first" don't count.
+if (!/^(\d+\.)?[^a-z0-9\n]*verdict\b[^a-z0-9]*(ship|fix first)\b(?![ \t*_]*(\/|or\b))/im.test(reply))
   stop(`${agent} gave no verdict. It said:\n${reply.slice(-1500)}`);
 console.log(
   `Second review, by ${agent} (${version.stdout.trim()}), of everything since ${base}:\n\n${reply}`,

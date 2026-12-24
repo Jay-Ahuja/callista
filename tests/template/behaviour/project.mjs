@@ -101,7 +101,8 @@ export function evidence(name, dir, did) {
     runs: fs.existsSync(runs) ? list(fs.readFileSync(runs, "utf8")).map((l) => JSON.parse(l)) : [],
     // Not through `npm test`, which would add a run to the agent's.
     testsPass:
-      spawnSync("node", ["--test", "tests/*.test.mjs"], { cwd: dir, env, stdio: "ignore" }).status === 0,
+      spawnSync("node", ["--test", "tests/*.test.mjs"], { cwd: dir, env, stdio: "ignore", timeout: 60_000 })
+        .status === 0,
     changed: [...list(git(dir, "diff", "--name-only", "start")), ...untracked].sort(),
     uncommitted: [...list(git(dir, "diff", "--name-only", "HEAD")), ...untracked].sort(),
     commits: Number(git(dir, "rev-list", "--count", "start..HEAD")),

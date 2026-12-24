@@ -1,7 +1,7 @@
 // Tests for scripts/cross-review.mjs, with stand-ins for the two agents. Run: node --test tests/template/*.test.mjs
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -16,7 +16,7 @@ const fs = require("fs");
 const args = process.argv.slice(2);
 if (args[0] === "--version") { console.log("stand-in 1.0"); process.exit(0); }
 fs.writeFileSync(process.env.SEEN, JSON.stringify({ args, prompt: fs.readFileSync(0, "utf8"), nested: process.env.CLAUDECODE ?? null, cwd: process.cwd(),
-  files: fs.readdirSync(".").sort(), diff: require("child_process").execSync("git diff " + process.env.BASE, { encoding: "utf8" }) }));
+  files: fs.readdirSync(".").sort(), diff: fs.readFileSync(".second-review/change.diff", "utf8"), log: fs.readFileSync(".second-review/commits.txt", "utf8"), pid: process.pid }));
 if (process.env.RUNS) require("child_process").execSync(process.env.RUNS, { stdio: "ignore" });
 if (process.env.HANGS) setTimeout(() => {}, 60000);
 else {
@@ -51,24 +51,23 @@ function setup(t) {
   fs.mkdirSync(bin);
   for (const name of ["claude", "codex"]) fs.writeFileSync(path.join(bin, name), STAND_IN, { mode: 0o755 });
   const seen = path.join(dir, "seen.json");
+  const agents = {
+    ...process.env,
+    PATH: `${bin}:${process.env.PATH}`,
+    SEEN: seen,
+    REPLY: REVIEW,
+    CLAUDECODE: "1",
+  };
   const review = (args, { brief = "Goal: the last item. Checks: 12 pass.", cwd = app, ...env } = {}) => {
     const r = spawnSync(process.execPath, [SCRIPT, ...args], {
       cwd,
       input: brief,
       encoding: "utf8",
-      env: {
-        ...process.env,
-        PATH: `${bin}:${process.env.PATH}`,
-        SEEN: seen,
-        BASE: base,
-        REPLY: REVIEW,
-        CLAUDECODE: "1",
-        ...env,
-      },
+      env: { ...agents, ...env },
     });
     return { ...r, seen: fs.existsSync(seen) ? JSON.parse(fs.readFileSync(seen, "utf8")) : null };
   };
-  return { app, base, bin, git, review };
+  return { app, base, bin, env: agents, git, review, seen };
 }
 
 for (const agent of ["claude", "codex"])
@@ -92,10 +91,9 @@ test("both are started read-only, without your own settings", (t) => {
   assert.ok(codex.includes("--ignore-user-config"));
   const claude = review(["claude", "--base", base]).seen.args;
   assert.ok(claude.includes("--restricted"));
-  assert.equal(claude[claude.indexOf("--tools") + 1], "Read,Grep,Glob,Bash");
-  const allowed = claude.slice(claude.indexOf("--allowedTools") + 1);
-  assert.ok(allowed.length > 3);
-  for (const a of allowed) assert.match(a, /^(Read|Grep|Glob|Bash\(git (diff|log|show|status):\*\))$/);
+  // No shell: an allowed `git diff` could still write a file with --output, or read any with --no-index.
+  assert.equal(claude[claude.indexOf("--tools") + 1], "Read,Grep,Glob");
+  assert.deepEqual(claude.slice(claude.indexOf("--allowedTools") + 1), ["Read", "Grep", "Glob"]);
 });
 
 // Everything the first version of this script missed, and more: the agent only ever gets a copy.
@@ -122,24 +120,120 @@ test("whatever the reviewer does, your project stays as it was", (t) => {
   assert.notEqual(r.seen.cwd, fs.realpathSync(app));
 });
 
-test("the copy has all your work, and no ignored files, .env files or remote", (t) => {
+test("the copy has all your work, and no ignored files, uncommitted .env files or remote", (t) => {
   const { app, base, git, review } = setup(t);
+  const write = (f, text) => fs.writeFileSync(path.join(app, f), text);
   git("remote", "add", "origin", "https://example.com/x.git");
-  fs.writeFileSync(path.join(app, ".gitignore"), "local.txt\n");
-  for (const f of ["local.txt", ".env", ".env.example"]) fs.writeFileSync(path.join(app, f), "SECRET=1\n");
+  write(".gitignore", "local.txt\n");
+  for (const f of ["local.txt", ".env", ".env.staged", ".env.example"]) write(f, "SECRET=1\n");
+  git("add", ".env.staged");
   fs.appendFileSync(path.join(app, "last.mjs"), "// not committed\n");
-  fs.writeFileSync(path.join(app, "new file.mjs"), "// new\n");
-  fs.mkdirSync(path.join(app, "nested"));
-  execFileSync("git", ["init", "-q"], { cwd: path.join(app, "nested") });
-  fs.writeFileSync(path.join(app, "nested/inner.txt"), "another repository\n");
-  fs.writeFileSync(path.join(app, "gone.mjs"), "// deleted\n");
+  write("new file.mjs", "// new\n");
+  write("latin1.txt", Buffer.from([0xe9, 0x0a]));
+  git("add", "latin1.txt");
+  write("picture.bin", Buffer.from([0, 1, 2, 255]));
+  git("add", "picture.bin");
+  write("gone.mjs", "// deleted\n");
   git("add", "gone.mjs");
   fs.rmSync(path.join(app, "gone.mjs"));
-  const { seen, status, stderr } = review(["codex", "--base", base], { RUNS: 'test -z "$(git remote)"' });
-  assert.equal(status, 0, stderr);
-  assert.deepEqual(seen.files, [".claude", ".env.example", ".git", ".gitignore", "last.mjs", "new file.mjs"]);
+  fs.symlinkSync(".claude/agents", path.join(app, "link"));
+  fs.mkdirSync(path.join(app, "nested"));
+  execFileSync("git", ["init", "-q"], { cwd: path.join(app, "nested") });
+  write("nested/inner.txt", "another repository\n");
+  const r = review(["codex", "--base", base], {
+    RUNS: 'test -z "$(git remote)" && test "$(readlink link)" = .claude/agents && test "$(wc -c < picture.bin)" -eq 4 && test "$(wc -c < latin1.txt)" -eq 2',
+  });
+  assert.equal(r.status, 0, r.stderr);
+  const known = [".claude", ".env.example", ".git", ".gitignore", ".second-review"];
+  assert.deepEqual(r.seen.files, [...known, "last.mjs", "latin1.txt", "link", "new file.mjs", "picture.bin"]);
   for (const line of ["+export const last = 1;", "+// not committed", "+// new"])
-    assert.ok(seen.diff.includes(line), line);
+    assert.ok(r.seen.diff.includes(line), line);
+  assert.ok(!/SECRET=1[\s\S]*SECRET=1/.test(r.seen.diff), "only the one in .env.example");
+  assert.match(r.seen.log, /change/);
+});
+
+// Each of these repositories is clean, but its files differ from what Git has stored.
+test("shows only what really changed", (t) => {
+  const { app, git, review } = setup(t);
+  const write = (f, text) => fs.writeFileSync(path.join(app, f), text);
+  git("config", "filter.shout.clean", "tr A-Z a-z");
+  git("config", "filter.shout.smudge", "tr a-z A-Z");
+  git("config", "diff.noprefix", "true");
+  write(".gitattributes", "*.key filter=shout\n");
+  write("s.key", "QUIET\n");
+  const lib = path.join(path.dirname(app), "lib");
+  execFileSync("git", ["clone", "-q", app, lib]);
+  git("-c", "protocol.file.allow=always", "submodule", "--quiet", "add", lib, "lib");
+  fs.mkdirSync(path.join(app, "far"));
+  write("far/away.txt", "x\n");
+  git("add", "-A");
+  git("commit", "-qm", "everything odd");
+  git("sparse-checkout", "set", "--no-cone", "/*", "!/far/");
+  assert.equal(git("status", "--porcelain"), "");
+  no(review(["codex", "--base", "HEAD"]), /nothing changed since/);
+  fs.appendFileSync(path.join(app, "last.mjs"), "// the only change\n");
+  write("lib/last.mjs", "// edited inside the submodule, which has its own history\n");
+  const { seen, status, stderr } = review(["codex", "--base", "HEAD"]);
+  assert.equal(status, 0, stderr);
+  assert.equal(seen.diff.match(/^diff --git/gm).length, 1, seen.diff);
+  assert.match(seen.diff, /\+\/\/ the only change/);
+
+  const inLib = (...a) => execFileSync("git", a, { cwd: path.join(app, "lib") });
+  inLib("-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qam", "newer");
+  assert.match(
+    review(["codex", "--base", "HEAD"]).seen.diff,
+    /\+Subproject commit/,
+    "a newer submodule is a change",
+  );
+});
+
+test("ignores the GIT_ variables a hook sets, which would point it at your project", (t) => {
+  const { app, base, git, review } = setup(t);
+  git("remote", "add", "origin", "https://example.com/x.git");
+  fs.writeFileSync(path.join(app, "new.mjs"), "// new\n");
+  const env = { GIT_DIR: path.join(app, ".git"), GIT_INDEX_FILE: path.join(app, ".git/index") };
+  const r = review(["codex", "--base", base], { ...env, RUNS: "git add -A; git branch other" });
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(git("remote"), "origin");
+  assert.equal(git("status", "--porcelain"), "?? new.mjs");
+  assert.equal(git("branch", "--list", "other"), "");
+});
+
+test("when it's stopped from outside, the agent stops and the copy goes too", async (t) => {
+  const { app, base, env, seen } = setup(t);
+  const p = spawn(process.execPath, [SCRIPT, "codex", "--base", base], {
+    cwd: app,
+    env: { ...env, HANGS: "1" },
+    stdio: ["pipe", "ignore", "ignore"],
+  });
+  p.stdin.end("Goal: x");
+  const ended = new Promise((resolve) => p.on("exit", resolve));
+  const until = async (what, ready) => {
+    for (let i = 0; i < 200; i++) {
+      if (ready()) return;
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    assert.fail(`${what}, after 10 s`);
+  };
+  const read = () => {
+    try {
+      return JSON.parse(fs.readFileSync(seen, "utf8"));
+    } catch {
+      return null; // not there yet, or half written
+    }
+  };
+  await until("the agent never started", read);
+  p.kill("SIGTERM");
+  assert.equal(await ended, 1);
+  const { pid, cwd } = read();
+  assert.ok(!fs.existsSync(cwd), "the copy is deleted");
+  await until("the agent still runs", () => {
+    try {
+      return !process.kill(pid, 0);
+    } catch {
+      return true;
+    }
+  });
 });
 
 // Each of these must not look like a review that happened.
@@ -159,6 +253,9 @@ test("says plainly when there was no review", (t) => {
   for (const REPLY of [
     "I could not run git diff here, so I can't give a verdict.",
     "Verdict: ship / fix first",
+    "Verdict: ship or fix first",
+    "I can't give a verdict (ship or fix first): git diff was denied.",
+    "No verdict. Ship decisions need the diff, which I could not read.",
     "",
   ])
     no(review(["codex", "--base", base], { REPLY }), /no verdict/);
@@ -184,6 +281,9 @@ test("accepts the ways a verdict is really written", (t) => {
     "**Verdict:** ship",
     "- **Verdict**\n\nFix first.",
     "Verdict: **Ship**",
+    "Verdict: fix first\n\n- `/src/a.mjs:3` blocker",
+    "Verdict: ship\n\n/src/a.mjs is fine",
+    "1. Verdict: ship",
   ])
     assert.equal(review(["codex", "--base", base], { REPLY }).status, 0, REPLY);
 });
