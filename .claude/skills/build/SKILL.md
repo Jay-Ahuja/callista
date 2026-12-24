@@ -11,6 +11,7 @@ Build: $ARGUMENTS
    - Record the base: `git rev-parse --short HEAD`.
    - Read docs/progress.md, the Gotchas and Assumptions in docs/architecture.md, and only the code this touches.
    - **An acceptance criterion that rests on third-party behaviour nobody has observed is an assumption, not a fact.** Mirror it into architecture.md's Assumptions and say it is unverified until a real run. Writing it only as an AC makes it read as settled, and the code, the tests and later milestones all get built on it.
+   - **An Assumption whose deadline or "Breaks at" is this work** is checked now, or the user is asked to check or postpone it. Never move its deadline yourself.
    - **If a spec covers this work** (the argument names one, or `docs/specs/` has an approved spec for it), read it. Its decisions, flows, edge cases and the milestone's acceptance criteria define the scope; don't re-ask what it already decided. If building shows the spec is wrong or incomplete, stop, propose the change, and record it in the spec's Decision log.
    - **With no spec:**
      - If the request is vague in a way that changes what you'd build, ask up to 3 short questions.
@@ -25,6 +26,7 @@ Build: $ARGUMENTS
 
 4. **Verify for real.**
    - All tests green, including failure paths. The red step already proved the key tests can fail; for any test written after the code, break the key line once to prove it.
+   - **List every guard the diff adds** (early return, in-flight flag, existence check, dedupe). Break each one once and name the test that went red; if none did, add the test or remove the guard. The list goes in the reviewer brief.
    - If UI or routes changed:
      - add or extend a test in `e2e/` (seed through the db fixture when the feature needs history)
      - run `npm run e2e -- --repeat-each=2`
@@ -40,6 +42,7 @@ Build: $ARGUMENTS
 6. **Review.** Spawn the `reviewer` subagent with this brief:
    - base commit (from step 1) and the goal, plus the spec path and milestone, if any
    - checks and e2e run, with their actual results
+   - the guard list from step 4, with the test that went red for each
    - screenshot paths, if any
    - focus areas (the riskiest parts)
 

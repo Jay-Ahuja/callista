@@ -74,6 +74,7 @@ Tracer bullets: **milestone 1 is the thinnest end-to-end path** (UI â†’ logic â†
 
 ## Decision log
 
+<!-- prettier-ignore -->
 | #   | Question | Decision | Decided by               |
 | --- | -------- | -------- | ------------------------ |
 | 1   |          |          | user / Claude (accepted) |
