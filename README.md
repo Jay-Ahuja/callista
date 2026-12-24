@@ -44,7 +44,7 @@ Once the app is set up, you can describe a change in plain words, such as "let m
 This example comes from [Hanzi Writer](https://github.com/Jay-Ahuja/hanzi-writer), an app for practising Chinese characters that was built with Callista.
 
 1. **Build.** One milestone [added custom decks](https://github.com/Jay-Ahuja/hanzi-writer/commit/b7a6c57): paste a list of words, look them up, then save.
-2. **Review.** The second agent found that Save still worked after the list was edited, so it could store words that were no longer on screen. The [fix](https://github.com/Jay-Ahuja/hanzi-writer/commit/9cf5ac9) included a browser test.
+2. **Review.** The second agent found that Save still worked after the list was edited, so it stored words that had been removed from the list. The [fix](https://github.com/Jay-Ahuja/hanzi-writer/commit/9cf5ac9) included a browser test.
 3. **Retro.** `/retro` turned the mistake into a general rule and [sent it to the template](https://github.com/Jay-Ahuja/callista/pull/10).
 4. **Next run.** New apps start with the rule. Existing apps receive it through `/template-sync`, which keeps their own changes.
 
