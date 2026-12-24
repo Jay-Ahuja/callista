@@ -20,6 +20,9 @@ export default defineConfig({
   globalTeardown: "./e2e/teardown.ts",
   fullyParallel: false, // one shared database per run
   workers: 1,
+  // Stops a run that hangs or crawls (15 min; E2E_GLOBAL_TIMEOUT=<ms> overrides it).
+  // If it trips, check the machine's load first, before suspecting the tests.
+  globalTimeout: Number(process.env.E2E_GLOBAL_TIMEOUT ?? 15 * 60_000),
   forbidOnly: !!process.env.CI,
   retries: process.env.CI ? 1 : 0,
   reporter: process.env.CI ? "github" : "list",
