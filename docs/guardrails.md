@@ -44,8 +44,8 @@ A different model can catch what the first one missed. `/build` can ask Codex to
 For a single run, ask for it: "and have Codex review it".
 
 - **It can't change your project.** The other agent works in a throwaway copy, without a remote, that is deleted afterwards.
-- **The copy has** your code and uncommitted work. **It leaves out** ignored files and any uncommitted `.env` file.
-- **What it can read:** Claude Code's file tools are kept inside the copy. Codex can't write anything, but it can read any file your account can, as it always can.
+- **The copy has** your code and uncommitted work. **It leaves out** ignored files and uncommitted changes to `.env` files. A `.env` file you committed is in it.
+- **What it can read:** Claude Code gets no shell, only tools that read files inside the copy. Codex can't write anything, but it can read any file your account can, as it always can.
 
 ## Instructions only (not enforced)
 
