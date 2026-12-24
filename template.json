@@ -6,6 +6,7 @@
     "CONTRIBUTING.md",
     "MAINTAINING.md",
     "SECURITY.md",
+    "VERSION",
     "template.json",
     ".github/workflows/template-ci.yml",
     ".github/workflows/harness-smoke.yml",

@@ -249,6 +249,8 @@ Apps built months ago don't get template improvements on their own. Run `/templa
 - **files you changed and the template also changed** get a 3-way merge draft. Claude resolves it with you, keeping your edit and the template's fix.
 - **files that are partly yours** (CLAUDE.md, settings.json, rules, guardrails) get the template's change _folded into_ your version. Your commands, permissions and path globs stay.
 
+**If it stops with "tag vX.Y.Z not found"** (apps that record v3.4.3 do), the app has an old copy of the sync script. Tell Claude: "clone the template to a temp folder and run its `scripts/template-sync.mjs` with `--app .` instead of ours". You only need to do this once: that sync also updates the skill, which from then on uses the template's script.
+
 Then it runs every check and the browser tests, and commits as `chore: sync template v3.3.0 → v3.4.0`.
 
 ## Big features: parallel mode
@@ -323,7 +325,7 @@ Claude handles the typing, testing and checking. You keep the decisions and anyt
 | Pushing and deploying    | Always approve                                   | Asks every time                              |
 | Accounts, secrets, money | Do these yourself (the deploy wizard guides you) | Never sees real secrets                      |
 
-**What's enforced and what's only asked.** `.claude/settings.json` and the git-guard hook actually block reading `.env` files, force-pushing in any spelling, and skipping the pre-commit checks. They require your approval for push, reset --hard, rebase and recursive deletes, even when the command is disguised (`git -C . push`, `cd x && git push`). Rules like "ask before major changes" and file ownership in parallel mode are instructions Claude follows, not locks. That's why every change gets an independent review. `docs/guardrails.md` lists exactly which is which.
+**What's enforced and what's only asked.** `.claude/settings.json` and the git-guard hook block reading `.env` files, force-pushing, and skipping the pre-commit checks. They require your approval for push, reset --hard, rebase and recursive deletes, even when the command is wrapped in another (`cd x && git push`, `bash -c "git push"`). They're guardrails, not a sandbox: a command inside a script file or a variable isn't seen. Rules like "ask before major changes" and file ownership in parallel mode are instructions Claude follows, not locks. That's why every change gets an independent review. `docs/guardrails.md` lists exactly which is which.
 
 **Learning as you go.** After a `/build`, try `/explain-code last commit`. It walks through what was built, why it was done that way, and what you'd check if someone else had written it. Its optional exercise at the end is a quick way to build your own review skills.
 

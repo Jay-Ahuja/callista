@@ -90,6 +90,16 @@ echo "$OUT" | grep -q "1 passed" || { echo "live mode ran the wrong tests"; exit
 step "pre-commit blocks a badly formatted file"
 git add -A && git commit -qm init
 printf 'export const x   =   1\n' > lib/ugly.ts && git add lib/ugly.ts
-if git commit -qm ugly 2>/dev/null; then echo "pre-commit let a formatting error through"; exit 1; fi
+expect_format_error() {
+  if OUT="$(git commit -qm ugly 2>&1)"; then echo "pre-commit let a formatting error through: $1"; exit 1; fi
+  echo "$OUT" | grep -q "pre-commit: formatting" || { echo "pre-commit failed for another reason ($1): $OUT"; exit 1; }
+}
+expect_format_error "a badly formatted file"
+
+step "pre-commit checks what is staged, not the working copy"
+printf 'export const x = 1;\n' > lib/ugly.ts
+expect_format_error "staged badly, fixed only in the working copy"
+git add lib/ugly.ts && printf 'export const x   =   1\n' > lib/ugly.ts
+git commit -qm tidy || { echo "pre-commit blocked a well formatted commit because of an unstaged edit"; exit 1; }
 
 printf '\nHarness smoke: PASS on Next.js %s\n' "$NEXT_VERSION"

@@ -13,18 +13,20 @@ This app was created from the template at some version. "Use this template" copi
 
 - Read the `Template: <repo URL> vX.Y.Z` line at the top of CLAUDE.md.
   - If it's missing, ask the user for the template's URL and which version the app started from.
-  - If they don't know, offer the oldest tag whose files look closest to the app's `.claude/skills/`.
-- Clone the template at full depth into a temp folder: `git clone <url> "$TMPDIR/template"`.
+  - If they don't know, run the dry run below with `--from v0.0.0`: it stops and names the release closest to this app's files. Offer that one.
+- Clone the template at full depth (sync needs its history) into a new temp folder: run `mktemp -d`, then `git clone <url> <that folder>/template`. Below, `<clone>` is that path; write it out in full each time, since shell variables don't carry over between commands.
 - The target version is the argument, or the newest `v*` tag.
 - Read the CHANGELOG entries between the two versions (in the template clone; apps don't carry it). They explain **why** each change exists.
 
 ## 2. Dry run
 
 ```sh
-node scripts/template-sync.mjs --template "$TMPDIR/template" --from <app version> --to <target>
+node <clone>/scripts/template-sync.mjs --app . --template <clone> --from <app version> --to <target>
 ```
 
-If this app doesn't have the script yet (it's older than the script), run it from the template clone with `--app .`.
+Always run the clone's script, not this app's copy: the app's is as old as the app, bugs included.
+
+If the app's version was never tagged ("Use this template" copies main, which can be between releases), the script compares with the template commit the app most likely came from, and says which. Pass that on to the user.
 
 The report sorts every template-managed file (listed in the template's `template.json`) into four groups:
 
@@ -54,7 +56,7 @@ Ask before applying.
    - Read `.template-sync/<file>.upstream.diff` and apply its _intent_ to the app's own version.
    - Never paste the template's file over the app's. CLAUDE.md keeps its Commands. `settings.json` keeps the app's `allow` entries, and gains the template's new `ask`, `deny` and `hooks` entries. The rules files keep the app's path globs.
 4. Follow any upgrade steps the CHANGELOG calls out, for example "copy `tsconfig.build.json` from the reference harness".
-5. Update the CLAUDE.md line to `Template: <url> <target>`, then delete `.template-sync/`.
+5. Update the CLAUDE.md line to `Template: <url> <target>`, then delete `.template-sync/` and the temp folder.
 
 ## 5. Verify and commit
 
