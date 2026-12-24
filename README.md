@@ -173,15 +173,15 @@ The [full guide](docs/GUIDE.md) covers each one, plus one-time setup and trouble
 
 ## Is it right for you?
 
-It's made for one developer starting a new app. The tested setup is Next.js, TypeScript, SQLite, Vitest and Playwright on Vercel. Other stacks get the same commands and rules, but nobody tests their setup here.
+It's made for one developer starting a new app. Two setups are tested every week, both with TypeScript, Vitest and Playwright: Next.js with SQLite, and Vite with the data in the browser. Other stacks get the same commands and rules, but nobody tests their setup here.
 
 How far each agent has been tested:
 
-| Agent       | Tested                                                                                                   |
-| ----------- | -------------------------------------------------------------------------------------------------------- |
-| Claude Code | Used to build real apps, including Hanzi Writer                                                          |
-| Codex       | The protections, a skill and the reviewer worked in real sessions. No app has been built start to finish |
-| Antigravity | Not tested. It's set up from Antigravity's documentation                                                 |
+| Agent       | Tested                                                                                                                      |
+| ----------- | --------------------------------------------------------------------------------------------------------------------------- |
+| Claude Code | Used to build real apps, including Hanzi Writer. Passed all six [behaviour tests](docs/GUIDE.md#what-each-agent-really-did) |
+| Codex       | Passed all six [behaviour tests](docs/GUIDE.md#what-each-agent-really-did). No app has been built start to finish           |
+| Antigravity | Not tested. It's set up from Antigravity's documentation                                                                    |
 
 The guide compares [what each one enforces](docs/GUIDE.md#choosing-your-agent-claude-code-codex-or-antigravity).
 

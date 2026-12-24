@@ -17,7 +17,12 @@ Thanks for helping improve the template. One rule matters more than the others: 
    ```sh
    node scripts/template/check.mjs
    node --test tests/template/*.test.mjs
-   bash tests/template/harness-smoke.sh   # only if docs/reference/ changed; takes a few minutes
+   # only if docs/reference/ changed; a few minutes each
+   bash tests/template/harness-smoke.sh
+   bash tests/template/harness-smoke-vite.sh
+   # only if AGENTS.md, a skill or the reviewer changed; uses your paid quota
+   node tests/template/behaviour/run.mjs claude
+   node tests/template/behaviour/run.mjs codex
    ```
 5. Add a CHANGELOG entry under `## [Unreleased]`: what changed, and the problem that prompted it.
 

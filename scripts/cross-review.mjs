@@ -28,11 +28,19 @@ const git = (...a) => spawnSync("git", a, { encoding: "utf8", maxBuffer: 256 * 1
 
 if (git("rev-parse", "--verify", "--quiet", `${base}^{commit}`).status !== 0)
   stop(`${base} isn't a commit here.`);
+const untracked = () =>
+  git("ls-files", "--others", "--exclude-standard", "-z").stdout.split("\0").filter(Boolean);
 const state = () =>
-  git("rev-parse", "HEAD").stdout + git("status", "--porcelain").stdout + git("diff", "HEAD").stdout;
+  [
+    ["rev-parse", "HEAD"],
+    ["status", "--porcelain"],
+    ["diff", "HEAD"],
+    ["hash-object", "--", ...untracked()],
+  ]
+    .map((a) => git(...a).stdout)
+    .join("\n");
 const before = state();
-if (!git("diff", base).stdout && !git("ls-files", "--others", "--exclude-standard").stdout)
-  stop(`nothing changed since ${base}.`);
+if (!git("diff", base).stdout && !untracked().length) stop(`nothing changed since ${base}.`);
 const brief = fs.readFileSync(0, "utf8").trim();
 if (!brief) stop("The brief is empty: pass the goal and the check results on stdin.");
 const version = spawnSync(agent, ["--version"], { encoding: "utf8" });
