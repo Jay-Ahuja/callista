@@ -19,7 +19,7 @@ The caller also gives the spec file to write.
 
 - Read docs/progress.md, docs/requirements.md, docs/GLOSSARY.md, docs/architecture.md (Gotchas, Assumptions, Decisions) and any existing spec in `docs/specs/`. If you were given an existing spec, you're **revising** it: start from its Open questions and anything that changed.
 - **Look facts up; don't ask for them.**
-  - What exists in the code, installed libraries, current behaviour, the schema: find these yourself, using an Explore subagent for broad searches.
+  - What exists in the code, installed libraries, current behaviour, the schema: find these yourself, using a read-only subagent for broad searches if you can start one.
   - Ask the user only for **decisions**: what they want, priorities, trade-offs and taste.
 - Create the spec file from `docs/specs/TEMPLATE.md` with status `interviewing`. Write each decision into it as soon as it's made, so nothing is lost if the session ends.
 
@@ -43,7 +43,7 @@ Coverage areas (say which ones clearly don't apply):
 
 ## 3. Interview in rounds
 
-- Use the AskUserQuestion tool, with **up to 4 questions per round** from the top of the tree. Switch to one question at a time, or to bigger batches, if the user asks.
+- Ask **up to 4 questions per round** from the top of the tree, with your question tool if you have one (AskUserQuestion in Claude Code). Otherwise write them as a numbered list with lettered options, so "1a 2c" is a full answer, and wait. Switch to one question at a time, or to bigger batches, if the user asks.
 - Each question offers 2–4 real options with their trade-offs.
   - Put your **recommended option first**, labelled "(Recommended)", with a one-line reason.
   - The user can always type their own answer.
@@ -57,7 +57,7 @@ Coverage areas (say which ones clearly don't apply):
   - Offer simpler versions.
   - Flag scope creep ("that's a second feature; park it?").
   - If the user overrules you, record it and move on.
-- **"You decide"** is allowed: make the call, record it as Claude's, and flag it in the read-back.
+- **"You decide"** is allowed: make the call, record it as the agent's, and flag it in the read-back.
 - Every ~5 rounds, give a one-line status: decisions made, branches left, a rough estimate of rounds to go.
 - **No question cap.** If the open list grows past ~40 decisions, the scope is probably too big: propose splitting it into separate specs and continue with the first.
 
@@ -73,7 +73,7 @@ The interview is done when **Open questions** is empty, or every remaining item 
    - Each later milestone widens it: another flow, an edge-case family, a state.
    - Each milestone is one `/build`. It lists the acceptance criteria it satisfies, the tests that prove them, and its dependencies. Mark `‖` on milestones that touch disjoint files.
    - Never plan "all the database work, then all the UI": every milestone leaves the app working.
-3. **Read it back.** Send a summary of at most ~15 lines: goal, key decisions (flagging any made by Claude), milestones, top risks. Revise until the user confirms.
+3. **Read it back.** Send a summary of at most ~15 lines: goal, key decisions (flagging any the agent made), milestones, top risks. Revise until the user confirms.
 4. **On confirmation:**
    - Set status to `approved`.
    - Copy the acceptance criteria into docs/requirements.md and add new Assumptions to docs/architecture.md.

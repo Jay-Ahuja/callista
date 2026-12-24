@@ -6,9 +6,29 @@ All notable changes to this template. Versions follow [Semantic Versioning](http
 - **minor:** new skills or rules
 - **major:** changes an existing app must adapt to
 
-Each entry says what changed and the real problem that prompted it. Apps record their version in CLAUDE.md; `/template-sync` uses these entries to explain an upgrade.
+Each entry says what changed and the real problem that prompted it. Apps record their version in AGENTS.md (CLAUDE.md before v4); `/template-sync` uses these entries to explain an upgrade.
 
 ## [Unreleased]
+
+### Codex and Antigravity support (breaking: v4)
+
+An audit asked how well the template works outside Claude Code. In Codex it did nothing: Codex loaded none of the rules, skills or hooks, because they were all in files only Claude Code reads.
+
+- **AGENTS.md holds the instructions now; CLAUDE.md is a one-line import of it.** Every agent reads AGENTS.md. It also lists which rules file covers which code, because only Claude Code loads `.claude/rules/` by itself.
+- **Codex and Antigravity get the skills and the reviewer** (`scripts/agent-files.mjs`). `.claude/` stays the one place you edit; the script writes the copies in `.agents/` and `.codex/`, never touches a file it didn't write, and `--check` fails when a copy is out of date. In Codex, type `$build`; as in Claude Code, only you can start it.
+- **git-guard answers each agent in its own format** (`--agent codex`, `--agent antigravity`). Codex ignores a hook that says "ask" and runs the command, so there the asking is done by approval rules (`.codex/rules/git-guard.rules`), and the hook blocks any risky command those rules can't see.
+- **In Codex, approvals come to you** (`.codex/config.toml`). In a real session without this setting, another model approved `rm -rf` and nobody was asked.
+- **Tried in real Codex sessions** (codex-cli 0.180.0), not only read about. **Antigravity is untested:** its files follow its documentation. The guide has a table of what each agent enforces.
+
+**To upgrade an app** (rehearsed on a copy of Hanzi Writer, whose checks, build and browser tests then passed):
+
+1. Run the template's copy of the script, not the app's: `node <template clone>/scripts/template-sync.mjs --app . --template <template clone> --apply`.
+2. `git mv CLAUDE.md AGENTS.md`, fold in `.template-sync/AGENTS.md.upstream.diff`, and make CLAUDE.md the template's import. If AGENTS.md already exists (a framework such as Next.js may have written one), add its content to the end of yours instead, with its `BEGIN`/`END` comments.
+3. In AGENTS.md, make "Rules by file" match the app's folders.
+4. Run `node scripts/agent-files.mjs` and commit what it writes.
+5. For Codex: list the app's own scripts in `.codex/rules/project.rules` (`/bootstrap-project` step 6 shows the format), then trust the folder and approve the hook with `/hooks`. Until then Codex runs without any of these protections.
+
+### From retros and an audit of the template
 
 From retros on an app built from this template (a React + Vite SPA with IndexedDB), after its third, fifth and seventh milestones.
 

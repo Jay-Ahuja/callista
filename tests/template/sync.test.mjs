@@ -205,6 +205,56 @@ test("run from the template with --app, from another folder (how an app with an 
   assert.equal(r.conflicts.length, 0);
 });
 
+test("the instructions file moved from CLAUDE.md to AGENTS.md: diffs the new file against the old one", () => {
+  const { tpl, app } = setup();
+  write(tpl, {
+    "AGENTS.md": lines("# Rules", "- rule one", "- rule two (new)", "- rule three (new)"),
+    "CLAUDE.md": lines("@AGENTS.md"),
+    "template.json": JSON.stringify({
+      ...JSON.parse(manifest),
+      merged: ["AGENTS.md", "CLAUDE.md"],
+      movedFrom: { "AGENTS.md": "CLAUDE.md" },
+      generated: [".agents/skills/"],
+    }),
+    ".agents/skills/a/SKILL.md": lines("a copy"),
+  });
+  sh(tpl, "git", "add", "-A");
+  sh(tpl, "git", "commit", "-qm", "v2");
+  sh(tpl, "git", "tag", "v2.0.0");
+  const r = JSON.parse(run(app, tpl, "--apply")); // the version comes from CLAUDE.md
+  assert.equal(r.from, "v1.0.0");
+  assert.deepEqual(
+    r.merged.map((m) => [m.file, m.movedFrom]),
+    [
+      ["AGENTS.md", "CLAUDE.md"],
+      ["CLAUDE.md", undefined],
+    ],
+  );
+  const diff = read(app, r.merged[0].upstreamDiff);
+  assert.match(diff, /^\+- rule three \(new\)$/m);
+  assert.doesNotMatch(diff, /^\+- rule one$/m, "a rule the app already has isn't new");
+  assert.match(read(app, "CLAUDE.md"), /my app rule/, "the app's own file is left for the merge");
+  assert.ok(!JSON.stringify(r).includes(".agents/"), "generated copies are never merged, only rewritten");
+
+  // After the upgrade the version line lives in AGENTS.md, and CLAUDE.md is only an import.
+  write(app, {
+    "AGENTS.md": lines("Template: https://example.com/t v2.0.0", "# Rules"),
+    "CLAUDE.md": "@AGENTS.md\n",
+  });
+  assert.equal(JSON.parse(run(app, tpl)).from, "v2.0.0");
+
+  // From then on AGENTS.md is compared with itself, not with the import that CLAUDE.md has become.
+  write(tpl, { "AGENTS.md": lines("# Rules", "- rule one", "- rule two (new)", "- rule four") });
+  sh(tpl, "git", "commit", "-qam", "v2.1");
+  sh(tpl, "git", "tag", "v2.1.0");
+  const next = JSON.parse(run(app, tpl, "--apply"));
+  assert.deepEqual(
+    next.merged.map((m) => [m.file, m.movedFrom]),
+    [["AGENTS.md", undefined]],
+  );
+  assert.doesNotMatch(read(app, next.merged[0].upstreamDiff), /^\+- rule one$/m);
+});
+
 test("refuses bad versions", () => {
   const { tpl, app } = setup();
   // The template never had this version, so it's a typo: stop, and name the closest release instead of using it.

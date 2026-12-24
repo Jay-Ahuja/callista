@@ -1,5 +1,6 @@
 #!/usr/bin/env node
-// PreToolUse hook for Bash. Permission rules in settings.json match how a command is written, so a different spelling
+// PreToolUse hook for shell commands, in Claude Code, Codex and Antigravity (`--agent codex`, `--agent antigravity`).
+// Permission rules in settings.json match how a command is written, so a different spelling
 // can slip past them. This hook splits the command the way a shell would (quotes, substitutions, subshells, heredocs,
 // `bash -c`, `xargs`, `sudo` …), so it sees every command that would run, and ignores text that wouldn't: a commit
 // message may mention `git push --force`. It answers:
@@ -12,6 +13,7 @@
 import { readFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { CODEX_PROMPT } from "./codex-rules.mjs";
 
 // ---------------------------------------------------------------------------------------------
 // 1. Split a script into the simple commands it would run
@@ -499,28 +501,52 @@ function inspectPublishing(bin, args, add) {
 // ---------------------------------------------------------------------------------------------
 // 4. Read the hook input, answer
 // ---------------------------------------------------------------------------------------------
+const agent = process.argv.includes("--agent") ? process.argv[process.argv.indexOf("--agent") + 1] : "claude";
 let input;
 try {
   input = JSON.parse(readFileSync(0, "utf8"));
 } catch {
   process.exit(0); // not our business; never block on a parse failure
 }
+const call = agent === "antigravity" ? input?.toolCall?.args : input?.tool_input;
+const command = String(call?.command ?? call?.CommandLine ?? "");
 cwd = String(input?.cwd ?? "").replace(/\/$/, "");
 try {
-  inspectScript(String(input?.tool_input?.command ?? ""), 0);
+  inspectScript(command, 0);
+  // Claude Code blocks its Read tool through settings.json; Antigravity's comes here. Codex reads through the shell.
+  if (isEnvFile(String(call?.Path ?? ""))) findings.push(["deny", "a .env file holds secrets."]);
 } catch (e) {
   findings.push(["ask", `couldn't follow this command (${e.message}), so check it yourself.`]);
 }
 if (findings.length === 0) process.exit(0);
-const decision = findings.some(([d]) => d === "deny") ? "deny" : "ask";
-const reason = [...new Set(findings.filter(([d]) => d === decision).map(([, r]) => r))].join(" ");
+
+let decision = findings.some(([d]) => d === "deny") ? "deny" : "ask";
+let reason = `git-guard: ${[...new Set(findings.filter(([d]) => d === decision).map(([, r]) => r))].join(" ")}`;
+
+// Codex can't ask from a hook: it reports an error and runs the command. Its approval rules ask instead, but only see
+// the start of a plain command. When no rule would match, block, and say how to get the user asked.
+if (agent === "codex" && decision === "ask") {
+  const plain = !/[$`<>()|&;*?{}\\\n]/.test(command);
+  const words = command.trim().split(/\s+/);
+  if (plain && CODEX_PROMPT.some(({ pattern }) => pattern.every((w, k) => words[k] === w))) process.exit(0);
+  decision = "deny";
+  reason +=
+    " This needs the user's approval, and Codex only asks for a plain command: run it alone, with no pipes, redirects," +
+    " variables, wildcards or `cd … &&` (set the working directory instead of using -C), and put options first, as in" +
+    " `git reset --hard <commit>` or `rm -rf <folder>`.";
+}
+
 process.stdout.write(
-  JSON.stringify({
-    hookSpecificOutput: {
-      hookEventName: "PreToolUse",
-      permissionDecision: decision,
-      permissionDecisionReason: `git-guard: ${reason}`,
-    },
-  }),
+  JSON.stringify(
+    agent === "antigravity"
+      ? { decision: decision === "ask" ? "force_ask" : decision, reason }
+      : {
+          hookSpecificOutput: {
+            hookEventName: "PreToolUse",
+            permissionDecision: decision,
+            permissionDecisionReason: reason,
+          },
+        },
+  ),
 );
 process.exit(0);

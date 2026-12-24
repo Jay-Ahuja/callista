@@ -79,7 +79,8 @@ for (const f of files.filter((f) => f.startsWith(".claude/agents/"))) frontmatte
 // Rules are read on every task they match. Each retro tends to add one, and a long file gets followed less reliably,
 // so these caps make a new rule displace or merge with an old one. Words exclude frontmatter.
 const WORD_CAPS = {
-  "CLAUDE.md": 800,
+  "AGENTS.md": 800,
+  "CLAUDE.md": 60, // an import; the rules belong in AGENTS.md
   ".claude/rules/testing.md": 720,
   ".claude/rules/frontend.md": 300,
   ".claude/rules/backend.md": 300,
@@ -170,7 +171,7 @@ for (const group of settings?.hooks?.PreToolUse ?? [])
     if (m && !exists(m[1])) err(".claude/settings.json", `hook script ${m[1]} doesn't exist`);
   }
 const manifest = JSON.parse(fs.readFileSync(path.join(ROOT, "template.json"), "utf8"));
-for (const key of ["templateOnly", "removedAtBootstrap", "managed", "merged"])
+for (const key of ["templateOnly", "removedAtBootstrap", "managed", "merged", "generated"])
   for (const p of manifest[key] ?? [])
     if (!exists(p)) err("template.json", `${key} lists ${p}, which doesn't exist`);
 const version = fs.readFileSync(path.join(ROOT, "VERSION"), "utf8").trim();
@@ -202,6 +203,15 @@ try {
   for (const f of ignored) err(f, "is ignored by .gitignore, so it would never be committed or reach GitHub");
 } catch {
   // not a git checkout (e.g. an unzipped copy): nothing to check
+}
+
+// --- 6. The Codex and Antigravity copies match .claude/ --------------------------------------
+try {
+  execFileSync("node", [path.join(ROOT, "scripts/agent-files.mjs"), "--app", ROOT, "--check"], {
+    stdio: "pipe",
+  });
+} catch (e) {
+  errors.push(e.stderr.toString().trim());
 }
 
 // --- report ---------------------------------------------------------------------------------
