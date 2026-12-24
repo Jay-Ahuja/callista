@@ -239,275 +239,451 @@ ${cards.map(([x, h, rows, stroke, fill]) => `${box(x, 8, 162, 116, stroke, fill,
 }
 
 // --- the 30-second replay at the top of the README ---
-// Every terminal line is copied from the Claude Code sessions that built Hanzi Writer (milestone 5, its review and the
-// retro after it), cut down to fit; the git-guard rows are the hook's own answers to those three commands. If a skill's
-// output changes, copy the new lines in: don't write lines the tools never printed.
-// One 30 s timeline loops. Scenes and captions fade in and out; inside a scene each line appears at its time.
-// To look at one moment: node scripts/template/readme-art.mjs --frame <seconds> <out.svg> [dark]
+// A terminal on the left and the app on the right, through all five commands and /retro.
+// Every terminal line is copied from the Claude Code sessions that built Hanzi Writer, cut down to fit, in the order
+// it happened. The app on the right is a drawing of its real screens. If a skill's output changes, copy the new lines
+// in: don't write lines the tools never printed.
+// One 30 s timeline loops. To look at one moment: node scripts/template/readme-art.mjs --frame <seconds> <out.svg> [dark]
 const LOOP = 30;
 function demo(c, at = null) {
+  // --- timing ---
   const pc = (s) => `${+((s / LOOP) * 100).toFixed(2)}%`;
-  const frames = new Map(); // keyframes by name, so equal times share one rule
-  const key = (name, body) => (frames.set(name, body), name);
-  const id = (s) => Math.round(s * 100);
-  const appear = (s) => key(`a${id(s)}`, `0%,${pc(s)}{opacity:0}${pc(s + 0.15)},100%{opacity:1}`);
-  const during = (a, b) =>
-    key(
-      `w${id(a)}_${id(b)}`,
-      `${a > 0 ? `0%,${pc(a)}{opacity:0}${pc(a + 0.25)}` : "0%"},${pc(b - 0.25)}{opacity:1}${b < LOOP ? `${pc(b)},` : ""}100%{opacity:0}`,
-    );
-  const anim = (name, cls = "") => `class="an${cls && ` ${cls}`}" style="animation-name:${name}"`;
+  const frames = new Map(); // keyframes, so equal ones share a rule
+  // A track is [[seconds, css], …]: hold the first value until its time, move between the rest, hold the last.
+  const track = (stops) => {
+    const rule = stops
+      .map(
+        ([s, css], i) =>
+          `${i === 0 && s > 0 ? "0%," : ""}${pc(s)}${i === stops.length - 1 && s < LOOP ? ",100%" : ""}{${css}}`,
+      )
+      .join("");
+    if (!frames.has(rule)) frames.set(rule, `k${frames.size}`);
+    return frames.get(rule);
+  };
+  const an = (name, cls = "") => `class="an${cls && ` ${cls}`}" style="animation-name:${name}"`;
+  const show = (s) =>
+    track([
+      [s, "opacity:0;transform:translateY(5px)"],
+      [s + 0.22, "opacity:1;transform:none"],
+    ]);
+  const during = (a, b, fade = 0.25) =>
+    track([
+      ...(a > 0 ? [[a, "opacity:0"]] : []),
+      [a > 0 ? a + fade : 0, "opacity:1"],
+      [b - fade, "opacity:1"],
+      [b, "opacity:0"],
+    ]);
+  const draw = (s, secs) =>
+    track([
+      [s, "stroke-dashoffset:1"],
+      [s + secs, "stroke-dashoffset:0"],
+    ]);
+  const turn = (s, from, to) =>
+    track([
+      [s, from],
+      [s + 0.3, to],
+    ]);
+  const last = (b) => (b === LOOP ? " end" : ""); // what shows when nothing moves
 
-  const [X, TOP, STEP, CW] = [40, 104, 23, 8.13]; // left edge, first baseline, line height, width of one character
+  // --- the terminal ---
+  const [X, TOP, STEP, CW, EDGE] = [34, 100, 22, 7.83, 548]; // left, first baseline, line height, one character, right
+  const plain = (parts) => parts.map((p) => (typeof p === "string" ? p : p[0])).join("");
   const span = (p) =>
     typeof p === "string"
       ? esc(p)
       : `<tspan style="${p[1] ? `fill:${p[1]};` : ""}${p[2] ? "font-weight:600" : ""}">${esc(p[0])}</tspan>`;
-  const text = (x, y, parts, extra = "") =>
-    `<text x="${x}" y="${y}" class="t"${extra}>${parts.map(span).join("")}</text>`;
-  const dot = (y, col = c.muted) => `<circle cx="${X + 4}" cy="${y - 4.5}" r="3.5" fill="${col}"/>`;
+  const text = (x, y, parts, extra = "") => {
+    if (x + plain(parts).length * CW > EDGE)
+      throw new Error(`readme-art: too long for the terminal: ${plain(parts)}`);
+    return `<text x="${x}" y="${y}" class="t"${extra}>${parts.map(span).join("")}</text>`;
+  };
+  const dot = (y, col) => `<circle cx="${X + 4}" cy="${y - 4.5}" r="3.5" fill="${col}"/>`;
   const elbow = (y) =>
     `<path d="M${X + 21} ${y - 12}v8h8" fill="none" stroke="${c.muted}" stroke-width="1.3"/>`;
+  const prompt = (y, words) => `${text(X, y, [[">", c.muted]])}${text(X + 18, y, [[words, c.ink, true]])}`;
   const kinds = {
     // > a command the user typed, one character at a time
     type: (y, parts, s, secs) => {
-      const n = parts.join("").length;
-      const [w, end] = [(n * CW).toFixed(1), `transform:translateX(${(n * CW).toFixed(1)}px)`];
-      const start = `0%,${pc(s)}{transform:translateX(0);animation-timing-function:steps(${n},end)}`;
-      const cover = key(`t${id(s)}`, `${start}${pc(s + secs)},100%{${end}}`);
-      const cursor = key(
-        `c${id(s)}`,
-        `${start}${pc(s + secs)},${pc(s + secs + 0.5)}{${end};opacity:1}${pc(s + secs + 0.6)},100%{${end};opacity:0}`,
-      );
+      const n = plain(parts).length;
+      const [w, end] = [(n * CW + 12).toFixed(1), `transform:translateX(${(n * CW).toFixed(1)}px)`];
+      const start = `transform:translateX(0);animation-timing-function:steps(${n},end)`;
+      const cover = track([
+        [s, start],
+        [s + secs, end],
+      ]);
+      const cursor = track([
+        [s, start],
+        [s + secs, `${end};opacity:1`],
+        [s + secs + 0.4, `${end};opacity:1`],
+        [s + secs + 0.5, `${end};opacity:0`],
+      ]);
       // The cover slides off the text one character at a time; the clip stops it from showing past the line's end.
-      return `${text(X, y, [[">", c.muted]])}${text(X + 18, y, [[parts.join(""), c.ink, true]], ` textLength="${w}"`)}<clipPath id="k${id(s)}"><rect x="${X + 18}" y="${y - 15}" width="${(n * CW + 12).toFixed(1)}" height="21"/></clipPath><g clip-path="url(#k${id(s)})"><rect x="${X + 18}" y="${y - 15}" width="${(n * CW + 12).toFixed(1)}" height="21" fill="${c.bg}" ${anim(cover, "cv")}/><rect x="${X + 19}" y="${y - 13}" width="8" height="17" fill="${c.blue}" ${anim(cursor, "cv")}/></g>`;
+      return `${prompt(y, plain(parts)).replace('class="t"><tspan style="fill:' + c.ink, `class="t" textLength="${(n * CW).toFixed(1)}"><tspan style="fill:${c.ink}`)}<clipPath id="y${y}s${Math.round(s * 10)}"><rect x="${X + 18}" y="${y - 15}" width="${w}" height="21"/></clipPath><g clip-path="url(#y${y}s${Math.round(s * 10)})"><rect x="${X + 18}" y="${y - 15}" width="${w}" height="21" fill="${c.bg}" ${an(cover, "cv")}/><rect x="${X + 19}" y="${y - 13}" width="8" height="17" fill="${c.blue}" ${an(cursor, "cv")}/></g>`;
     },
+    you: (y, parts) => prompt(y, plain(parts)), // what the user answered
     say: (y, parts) => `${dot(y, c.ink)}${text(X + 18, y, parts)}`, // what the agent wrote
     tool: (y, parts) => `${dot(y, c.pass)}${text(X + 18, y, parts)}`, // a tool call
     out: (y, parts) => `${elbow(y)}${text(X + 38, y, parts)}`, // what came back
     more: (y, parts) => text(X + 18, y, parts), // a second line of say
     more2: (y, parts) => text(X + 38, y, parts), // a second line of out
-    plain: (y, parts) => text(X, y, parts),
+    line: (y, parts) => text(X, y, parts),
   };
   const call = (name, args) => [
     [name, c.ink, true],
     [`(${args})`, c.muted],
   ];
-  // [seconds, kind, parts, typing seconds]. A row with no time appears with the row above it.
-  const scenes = [
+  const commit = (hash, words) => [[hash, c.blue], ` ${words}`];
+  const cut = (words, n) => (words.length > n ? `${words.slice(0, n).trimEnd()} …` : words);
+  // One of /interview's questions: the choices, a marker that moves down them, and a tick on the answer.
+  const question = (a, b, head, asks, options, picked, when, moves) => {
+    const row = (k) => TOP + STEP * (k + 2);
+    return `<g ${an(during(a, b), "sc")}><rect x="${X}" y="${TOP + STEP - 6}" width="500" height="${STEP * 5 + 18}" rx="6" fill="none" stroke="${c.line}"/>
+<rect x="${X + 12}" y="${row(0) - 14}" width="${(head.length * CW + 14).toFixed(1)}" height="19" rx="4" fill="${c.soft}"/>${text(X + 19, row(0), [[head, c.blue, true]])}${text(X + 12, row(1), [[asks, c.ink, true]])}
+<g${moves ? ` ${an(track(moves))}` : ""}><rect x="${X + 6}" y="${row(2) - 15}" width="488" height="21" rx="4" fill="${c.soft}"/><path d="M${X + 14} ${row(2) - 9}l6 4.5l-6 4.5z" fill="${c.blue}"/></g>
+${options.map((o, k) => text(X + 30, row(2 + k), [o])).join("")}
+<g ${an(show(when))}><path d="M${(X + 42 + options[picked].length * CW).toFixed(1)} ${row(2 + picked) - 5}l4 4l7 -9" fill="none" stroke="${c.pass}" stroke-width="2.2"/></g></g>`;
+  };
+  // [seconds, kind, parts, typing seconds]. A row with no time appears with the row above it; ["skip", n] leaves rows empty.
+  const terminal = [
     [
       0,
-      9,
+      5.5,
       [
-        [0.3, "type", ["/build docs/specs/01-handwriting-srs.md milestone 5"], 1.5],
-        [2.3, "say", ["Now the failing tests for the build-time parser and the browser-side lookup."]],
-        [
-          3.0,
-          "tool",
-          call("Bash", "npx vitest run scripts/lib/cedict.test.ts src/domain/dictionary.test.ts"),
-        ],
-        [3.6, "out", [["Test Files  2 failed (2)", c.stop, true]]],
-        [4.5, "say", ["Both fail because the modules don't exist yet, which is the expected reason."]],
-        [null, "more", ["Implementing them now."]],
-        [5.7, "tool", call("Bash", "npx vitest run src/domain/paste.test.ts … scripts/lib/cedict.test.ts")],
-        [6.3, "out", [["Tests  24 passed (24)", c.pass, true]]],
-        [7.1, "tool", call("Bash", "git commit")],
-        [
-          7.6,
-          "out",
-          [["5bba2c0", c.blue], " feat: CC-CEDICT dictionary shards and paste rules (milestone 5)"],
-        ],
+        [0.2, "type", ["/interview I want to make an app similar to skitter / pleco …"], 1.1],
+        ["skip", 7],
+        [4.5, "say", ["I wrote the full spec to docs/specs/01-handwriting-srs.md"]],
+        [null, "more", ["and added 22 terms to docs/GLOSSARY.md."]],
       ],
     ],
     [
-      9,
-      15,
+      5.5,
+      9.5,
       [
-        [9.2, "say", ["Docs are committed. Handing the diff to the reviewer subagent."]],
-        [9.8, "tool", call("reviewer", "Review milestone 5 custom decks")],
-        [
-          10.6,
-          "out",
-          [["Verdict: fix first.", c.ink, true], " There are no blockers. Four should-fixes: the first two"],
-        ],
-        [null, "more2", ["damage data a learner saves …"]],
-        [
-          11.5,
-          "more2",
-          [["1. should-fix: Save uses the last lookup's drafts, not the text now in the box", c.ask, true]],
-        ],
-        [
-          12.7,
-          "say",
-          ["The review found no blockers and four should-fixes, all confirmed against the code."],
-        ],
-        [null, "more", ["I'll fix all four and the five nits."]],
-        [13.6, "say", ["260 unit and all 12 deck e2e tests pass."]],
-        [14.0, "tool", call("Bash", "git commit")],
-        [14.2, "out", [["9cf5ac9", c.blue], " fix: review findings for custom decks (milestone 5)"]],
+        [5.6, "type", ["/bootstrap-project"], 0.5],
+        [6.4, "say", ["Scaffolding with Vite into a temp dir, then moving files in …"]],
+        [7.1, "say", ["Green. Now proving the harness can fail: temporarily making"]],
+        [null, "more", ["the home page ignore the database."]],
+        [7.9, "say", ["Live-data test goes red as expected."]],
+        [8.5, "say", ["The project is set up and passes every check from a fresh"]],
+        [null, "more", ["clone."]],
       ],
     ],
     [
-      15,
-      18.5,
+      9.5,
+      12.5,
       [
-        [15.2, "plain", [["$ ", c.muted], "git commit -m 'feat: x'"]],
-        [15.5, "out", [["runs", c.blue, true]]],
-        [16.0, "plain", [["$ ", c.muted], "git push origin main"]],
+        [9.6, "type", ["/build docs/specs/01-handwriting-srs.md milestone 1"], 0.7],
         [
-          16.3,
-          "out",
-          [
-            ["asks you first", c.ask, true],
-            ['   git-guard: "git push origin main" pushes to the remote.', c.muted],
-          ],
-        ],
-        [16.9, "plain", [["$ ", c.muted], "bash -c 'git push --force'"]],
-        [
-          17.2,
-          "out",
-          [
-            ["blocked", c.stop, true],
-            ['   git-guard: "git push --force" force-pushes, which can destroy history', c.muted],
-          ],
-        ],
-        [
-          null,
-          "more2",
-          [["          on the remote. Ask the user to do it themselves if it's really needed.", c.muted]],
-        ],
-      ],
-    ],
-    [
-      18.5,
-      25,
-      [
-        [18.7, "type", ["/retro"], 0.5],
-        [19.6, "say", ["I found one real bug on main plus four environment fixes."]],
-        [
-          20.4,
+          10.4,
           "more",
-          [["3. Medium (template): actions on stale results.", c.ask, true], " Save worked even after the"],
+          commit(
+            "472c8d2",
+            cut("feat: writing screen with stroke-by-stroke quiz, grading and next due card", 50),
+          ),
         ],
-        [null, "more", ["pasted text had changed since the last Look up."]],
-        [21.7, "say", ["Which retro fixes should I apply?"]],
-        [22.3, "out", [["#1 HSK answer leak, #2 + #3 frontend rules", c.blue, true]]],
-        [23.1, "say", ["frontend.md gets two rules: focus moves after a screen change, and an action"]],
-        [null, "more", ["refuses when its input changed after a lookup."]],
         [
-          24.0,
-          "out",
-          [["bc967f4", c.blue], " chore(retro): decision #61 (prompt never shows the answer), data and …"],
+          11.0,
+          "more",
+          commit("3890339", cut("feat: hints, reveal, result screen with tone colours and replay", 50)),
+        ],
+        [
+          11.6,
+          "more",
+          commit("15b7a09", cut("feat: home with per-deck counts and study, HSK picker, prompt modes", 50)),
+        ],
+        [
+          12.15,
+          "more",
+          commit("d91debd", cut("feat: new-word intro: watch, trace, then write from memory (AC11)", 50)),
         ],
       ],
     ],
     [
-      25,
+      12.5,
+      18,
+      [
+        [12.6, "type", ["/build docs/specs/01-handwriting-srs.md milestone 5"], 0.6],
+        [13.4, "tool", call("Bash", "npx vitest run scripts/lib/cedict.test.ts …")],
+        [13.8, "out", [["Test Files  2 failed (2)", c.stop, true]]],
+        [14.4, "tool", call("Bash", "npx vitest run src/domain/paste.test.ts …")],
+        [14.7, "out", [["Tests  24 passed (24)", c.pass, true]]],
+        [15.2, "tool", call("reviewer", "Review milestone 5 custom decks")],
+        [15.6, "out", [["Verdict: fix first.", c.ink, true], " There are no blockers."]],
+        [16.0, "more2", [["1. should-fix: Save uses the last lookup's drafts, not", c.ask, true]]],
+        [null, "more2", [["the text now in the box", c.ask, true]]],
+        [17.0, "out", commit("9cf5ac9", "fix: review findings for custom decks (milestone 5)")],
+      ],
+    ],
+    [
+      18,
+      21.8,
+      [
+        [18.1, "type", ["/polish"], 0.3],
+        [18.6, "say", ["I captured the main screens at 375px and 1280px, in light"]],
+        [null, "more", ["and dark …"]],
+        [19.2, "say", ["All 375 unit tests and 133 e2e tests pass"]],
+        [19.6, "say", ["Phone overflow: long deck names … no longer push the page"]],
+        [null, "more", ["sideways."]],
+        [20.5, "say", ["Contrast: the first-tone red was just under the readable"]],
+        [null, "more", ["minimum. I darkened it …"]],
+      ],
+    ],
+    [
+      21.8,
+      25.3,
+      [
+        [21.9, "type", ["/deploy"], 0.3],
+        [22.3, "you", ["Approve the push …"]],
+        [22.7, "tool", call("Bash", "git push origin main")],
+        [23.0, "out", [['git-guard: "git push origin main" pushes to the remote.', c.ask, true]]],
+        [23.6, "say", ["The app is live and works offline:"]],
+        [null, "more", [["hanzi-writer.jay-ahuja-apps.workers.dev", c.blue, true]]],
+        [24.2, "say", ["All four live tests pass on the real site, including writing"]],
+        [null, "more", ["a new word with the network off."]],
+      ],
+    ],
+    [
+      25.3,
       LOOP,
       [
+        [25.4, "type", ["/retro"], 0.3],
+        [26.0, "say", ["I found one real bug on main plus four environment fixes."]],
+        [26.6, "more", [["3. Medium (template): actions on stale results.", c.ask, true]]],
+        [null, "more", ["Save worked even after the pasted text had changed since"]],
+        [null, "more", ["the last Look up."]],
         [
-          25.2,
-          "plain",
+          27.5,
+          "line",
           [
             ["Callista pull request #10", c.ink, true],
             ["  merged", c.pass, true],
           ],
         ],
-        [null, "plain", [["Retro: hanzi-writer milestones 3, 5 and 7", c.muted]]],
-        [26.0, "plain", [""]],
-        [26.0, "plain", [[".claude/rules/frontend.md", c.ink, true]]],
-        [
-          26.5,
-          "plain",
-          [
-            ["+ ", c.pass],
-            ["Results go stale. An action that depends on a derived result (a lookup, validation", c.pass],
-          ],
-        ],
-        [
-          null,
-          "plain",
-          [
-            ["+ ", c.pass],
-            ["or preview) refuses or derives again when its input changed since; test editing", c.pass],
-          ],
-        ],
-        [
-          null,
-          "plain",
-          [
-            ["+ ", c.pass],
-            ["after the result appears.", c.pass],
-          ],
-        ],
+        [28.0, "line", [["+ Results go stale. An action that depends on a derived result", c.pass]]],
+        [null, "line", [["+ (a lookup, validation or preview) refuses or derives again", c.pass]]],
+        [null, "line", [["+ when its input changed since; test editing after the result", c.pass]]],
+        [null, "line", [["+ appears.", c.pass]]],
       ],
     ],
   ];
   const captions = [
-    [0, 2.4, "Five commands, from an idea to a live URL."],
-    [2.4, 9, "/build writes the failing test first."],
-    [9, 15, "A second agent reviews what it didn't write."],
-    [15, 18.5, "git-guard checks each command before it runs."],
-    [18.5, 25, "/retro turns the mistake into a rule."],
-    [25, LOOP, "Every new app starts with the rule."],
+    [0, 5.5, "/interview asks until every decision is made."],
+    [5.5, 9.5, "/bootstrap-project sets up a running app with tests."],
+    [9.5, 15.1, "/build goes test first, one milestone at a time."],
+    [15.1, 18, "A second agent reviews what it didn't write."],
+    [18, 21.8, "/polish checks every screen, on phone and desktop."],
+    [21.8, 25.3, "/deploy asks before it pushes, then tests the live site."],
+    [25.3, LOOP, "/retro turns the mistake into a rule for the next app."],
   ];
-  const last = (i, list) => (i === list.length - 1 ? " end" : "");
 
-  // The rail: the five commands and /retro, with a bar under the one that is running.
+  // --- the rail: each command lights up when its turn comes, and /retro loops back to the start ---
+  const turns = [
+    ["/interview", 0],
+    ["/bootstrap-project", 5.5],
+    ["/build", 9.5],
+    ["/polish", 18],
+    ["/deploy", 21.8],
+    ["/retro", 25.3],
+  ];
   let x = X;
-  const place = (name, state) => {
+  const rail = turns.map(([name, s], i) => {
+    if (i === 5) x += 36;
     const here = x;
-    x += 16 + name.length * 8.5 + 26;
-    const [gate, ink] = { done: [c.blue, c.ink], idle: [c.idle, c.muted] }[state];
+    const [from, to] = [here + 16, here + 16 + name.length * 8.5];
+    x = to + 24;
+    const until = turns[i + 1]?.[1] ?? LOOP;
+    const lit = (what, off, on, cls = "") =>
+      s > 0 ? an(turn(s, `${what}:${off}`, `${what}:${on}`), cls) : `class="${cls}"`;
     return {
-      name,
-      from: here + 16,
-      to: here + 16 + name.length * 8.5,
-      svg: `<path d="M${here} 54L${here + 8} 36" stroke="${gate}" stroke-width="5"/>${t(here + 16, 51, name, "m r", `style="fill:${ink}"`)}`,
+      from,
+      to,
+      svg: `<path d="M${here} 49L${here + 8} 31" stroke="${c.blue}" stroke-width="5" ${lit("stroke", c.idle, c.blue)}/><text x="${from}" y="46" ${lit("fill", c.muted, c.ink, "m r")}>${name}</text><rect x="${from}" y="53" width="${(to - from).toFixed(1)}" height="3" fill="${c.blue}" ${an(during(s, until), `sc${last(until)}`)}/>`,
     };
-  };
-  const rail = [
-    place("/interview", "done"),
-    place("/bootstrap-project", "done"),
-    place("/build", "done"),
-    place("/polish", "idle"),
-    place("/deploy", "idle"),
-  ];
-  x += 34;
-  rail.push(place("/retro", "idle"));
-  const bar = (name, a, b, cls) => {
-    const r = rail.find((g) => g.name === name);
-    return `<rect x="${r.from}" y="60" width="${(r.to - r.from).toFixed(1)}" height="3" fill="${c.blue}" ${anim(during(a, b), cls)}/>`;
-  };
+  });
+  const back = rail[5].to + 14; // where the loop leaves /retro
+  const loop = `<path d="M${rail[5].to + 4} 42H${back}V64H22V52" fill="none" stroke="${c.blue}" stroke-width="2" stroke-linejoin="round" pathLength="1" stroke-dasharray="1" ${an(draw(26.6, 2))}/><g ${an(show(28.6))}><path d="M17 53l5 -9l5 9z" fill="${c.blue}"/></g>
+<g ${an(
+    track([
+      [26.6, `opacity:0;transform:translateX(${back - 120}px)`],
+      [26.8, `opacity:1;transform:translateX(${back - 120}px)`],
+      [28.5, "opacity:1;transform:none"],
+    ]),
+  )}><rect x="46" y="55" width="66" height="18" rx="9" fill="${c.blue}"/><text x="79" y="68" text-anchor="middle" style="font-size:11px;font-weight:600;fill:${c.bg}">new rule</text></g>`;
 
-  const body = `<rect width="880" height="424" rx="14" fill="${c.banner}"/>
-<rect x="14.5" y="14.5" width="851" height="330" rx="8" fill="${c.bg}" stroke="${c.line}"/>
-${rail.map((g) => g.svg).join("")}${t(rail[4].to + 22, 51, "then", "s mu")}
-<path d="M15 72H865" stroke="${c.line}"/>
-${bar("/build", 0, 18.5, "sc")}${bar("/retro", 18.5, LOOP, "sc end")}
-${scenes
-  .map(([a, b, rows], i) => {
-    let s = a;
-    return `<g ${anim(during(a, b), `sc${last(i, scenes)}`)}>${rows
-      .map(([when, kind, parts, secs], j) => {
+  // --- the right side: the spec, then the app ---
+  const ui = (px, py, words, size, fill, weight = 400, anchor = "") =>
+    `<text x="${px}" y="${py}"${anchor && ` text-anchor="${anchor}"`} style="font-size:${size}px;font-weight:${weight};fill:${fill}">${esc(words)}</text>`;
+  const tick = (px, py) =>
+    `<circle cx="${px}" cy="${py}" r="6" fill="${c.pass}"/><path d="M${px - 3} ${py}l2.2 2.4l3.8 -4.6" fill="none" stroke="${c.bg}" stroke-width="1.6"/>`;
+  const decided = (py, words, s) =>
+    `<g ${an(show(s))}>${tick(612, py - 4)}${ui(626, py, words, 11, c.ink)}</g>`;
+  const spec = `<g ${an(during(0, 5.5), "sc")}><rect x="592" y="90" width="240" height="274" rx="6" fill="${c.bg}" stroke="${c.line}" stroke-width="1.5"/>
+<text x="606" y="113" class="t" style="font-size:10.5px;font-weight:600">docs/specs/01-handwriting-srs.md</text><path d="M592 124H832" stroke="${c.line}"/>
+${ui(606, 146, "Decisions", 11.5, c.muted, 600)}${decided(168, "Users: just me", 2.2)}${decided(190, "Script: both, chosen per deck", 3.9)}${decided(212, "Scheduler: FSRS", 4.2)}
+${ui(606, 246, "Milestones", 11.5, c.muted, 600)}${[...Array(8)].map((_, k) => `<g ${an(show(4.4 + k * 0.07))}><rect x="${606 + k * 27}" y="256" width="21" height="21" rx="4" fill="${c.soft}"/>${ui(616.5 + k * 27, 271, String(k + 1), 11, c.blue, 600, "middle")}</g>`).join("")}
+<g ${an(show(5.0))}><rect x="606" y="300" width="80" height="24" rx="5" fill="none" stroke="${c.pass}" stroke-width="1.5"/>${ui(646, 316.5, "approved", 12, c.pass, 600, "middle")}</g></g>`;
+
+  // The app keeps its own colours in both README themes: it has a light and a dark theme of its own.
+  const APP = {
+    light: {
+      bg: "#ffffff",
+      ink: "#1b1b1b",
+      mut: "#666666",
+      card: "#f1f1f1",
+      line: "#c4c4c4",
+      blue: "#2f5bd8",
+      red: "#c1271c",
+      grid: "#f0a3a3",
+      on: "#ffffff",
+    },
+    dark: {
+      bg: "#15171c",
+      ink: "#f2f2f2",
+      mut: "#a3a3a3",
+      card: "#262930",
+      line: "#4b505a",
+      blue: "#7d9cff",
+      red: "#ff8a7d",
+      grid: "#7a3f3f",
+      on: "#15171c",
+    },
+  };
+  const [PX, PY, PW, PH] = [572, 88, 168, 276];
+  const button = (p, bx, by, w, words, solid = false) =>
+    `<rect x="${bx}" y="${by}" width="${w}" height="20" rx="4" fill="${solid ? p.blue : "none"}" stroke="${solid ? p.blue : p.line}"/>${ui(bx + w / 2, by + 13.5, words, 9.5, solid ? p.on : p.ink, solid ? 600 : 400, "middle")}`;
+  const deck = (p, dy, names, count, s) =>
+    `<g${s ? ` ${an(show(s))}` : ""}><rect x="12" y="${dy}" width="${Math.max(...names.map((n) => n.length)) * 5.3 + 16}" height="${8 + names.length * 13}" rx="5" fill="none" stroke="${p.line}"/>${names.map((n, k) => ui(20, dy + 14.5 + k * 13, n, 10, p.ink, 600)).join("")}${ui(12, dy + 21 + names.length * 13, count, 9, p.mut)}</g>`;
+  const home = (p, { decks, study = true, title = 0, live = 0 }) =>
+    `<rect width="${PW}" height="${PH}" fill="${p.bg}"/>${live ? `<g ${an(show(live))}><rect x="10" y="9" width="148" height="17" rx="8.5" fill="${p.card}"/><circle cx="21" cy="17.5" r="3.5" fill="${c.pass}"/>${ui(90, 21, "hanzi-writer…workers.dev", 8.5, p.mut, 400, "middle")}</g>` : ""}
+<g${title ? ` ${an(show(title))}` : ""}>${ui(12, 52, "Hanzi Writer", 15, p.ink, 700)}</g>${study ? `${ui(12, 77, "5 due · 0 new", 10, p.ink)}${button(p, 116, 63, 40, "Study", true)}` : ""}
+${decks.map(([names, count, s], k) => deck(p, (study ? 96 : 68) + decks.slice(0, k).reduce((h, d) => h + 33 + d[0].length * 13, 0), names, count, s)).join("")}`;
+  const HSK = [["HSK 1 sample"], "5 words"];
+  const LONG = [["Restaurant chapter:", "food, drink and ordering"], "8 words"];
+  const WIDE = [["Restaurant chapter: food, drink and ordering"], "8 words"]; // before /polish: one line, off the screen
+  // The writing screen: 老 (lǎo, of 老师, teacher) written stroke by stroke. The strokes are drawn here, not copied.
+  const strokes = [
+    "M31 30H67",
+    "M48 15V50",
+    "M11 52H90",
+    "M73 21Q60 56 13 89",
+    "M77 62Q63 70 47 73",
+    "M43 60V85Q43 93 52 93H74Q81 93 81 81",
+  ];
+  const writing = (p) =>
+    `<rect width="${PW}" height="${PH}" fill="${p.bg}"/><rect x="10" y="30" width="148" height="60" rx="8" fill="${p.card}"/>${ui(18, 45, "HSK 1 sample", 8.5, p.mut)}${ui(150, 45, "1 / 5", 8.5, p.mut, 400, "end")}${ui(84, 66, "teacher", 14, p.ink, 700, "middle")}${ui(84, 81, "lǎoshī", 10.5, p.ink, 400, "middle")}
+<rect x="64" y="97" width="17" height="17" rx="3" fill="none" stroke="${p.blue}" stroke-width="1.5"/><rect x="87" y="97" width="17" height="17" rx="3" fill="none" stroke="${p.line}"/>
+<g transform="translate(24 121) scale(1.2)"><path d="M0 0H100V100H0Z" fill="none" stroke="${p.grid}"/><path d="M50 0V100M0 50H100M0 0L100 100M100 0L0 100" stroke="${p.grid}" stroke-width=".7" stroke-dasharray="3 3"/>
+<g fill="none" stroke="${p.ink}" stroke-width="6.5" stroke-linecap="round" stroke-linejoin="round">${strokes.map((d, k) => `<path d="${d}" pathLength="1" stroke-dasharray="1" ${an(draw(10.2 + k * 0.33, 0.28))}/>`).join("")}</g></g>
+${button(p, 10, 248, 70, "Hint")}${button(p, 88, 248, 70, "Reveal")}`;
+  // The New deck screen, and the bug the reviewer found: a word is deleted after Look up, and Save must refuse.
+  const found = (py, hanzi, rest, s) =>
+    `<g ${an(show(s))}><rect x="12" y="${py}" width="144" height="20" rx="4" fill="none" stroke="${p_line}"/>${ui(19, py + 14.5, hanzi, 12, p_ink)}${ui(50, py + 14, rest, 9.5, p_mut)}</g>`;
+  const [p_line, p_ink, p_mut] = [APP.light.line, APP.light.ink, APP.light.mut];
+  const newDeck = (p) =>
+    `<rect width="${PW}" height="${PH}" fill="${p.bg}"/>${ui(12, 52, "New deck", 15, p.ink, 700)}${ui(12, 70, "Words, one per line", 9.5, p.ink)}<rect x="12" y="76" width="144" height="42" rx="4" fill="none" stroke="${p.line}"/>
+<g ${an(show(13.0))}>${ui(19, 92, "老师", 12, p.ink)}<g ${an(
+      track([
+        [16.0, "opacity:1"],
+        [16.2, "opacity:0"],
+      ]),
+    )}>${ui(19, 109, "喝茶", 12, p.ink)}</g></g>${button(p, 12, 124, 52, "Look up")}
+${found(152, "老师", "lǎo shī · teacher", 14.5)}${found(176, "喝茶", "hē chá · to drink tea", 14.7)}<g ${an(show(16.0))}><rect x="10" y="174" width="148" height="24" rx="5" fill="none" stroke="${c.ask}" stroke-width="2" stroke-dasharray="4 3"/></g>
+<g ${an(show(17.0))}>${ui(12, 214, "Press Look up to check these", 9.5, p.red)}${ui(12, 227, "words before saving", 9.5, p.red)}</g>${button(p, 100, 244, 56, "Save deck", true)}`;
+  const screen = (a, b, svgText) => `<g ${an(during(a, b), `sc${last(b)}`)}>${svgText}</g>`;
+  const mine = [["Food and drink"], "2 words"];
+  const phone = `<g ${an(during(5.6, LOOP), "sc end")}><clipPath id="ph"><rect width="${PW}" height="${PH}" rx="17"/></clipPath>
+<g transform="translate(${PX} ${PY})"><g clip-path="url(#ph)"><rect width="${PW}" height="${PH}" fill="${APP.light.bg}"/>
+${screen(5.8, 9.5, home(APP.light, { decks: [[...HSK, 7.3]], study: false, title: 6.4 }))}
+${screen(9.5, 12.5, writing(APP.light))}
+${screen(12.5, 17.6, newDeck(APP.light))}
+${screen(17.6, 18.6, home(APP.light, { decks: [HSK, mine] }))}
+${screen(18.6, 19.6, home(APP.light, { decks: [WIDE, HSK] }))}
+${screen(19.6, 20.5, home(APP.light, { decks: [LONG, HSK] }))}
+${screen(20.5, 21.8, home(APP.dark, { decks: [LONG, HSK] }))}
+${screen(21.8, LOOP, home(APP.light, { decks: [HSK, mine], live: 23.6 }))}</g>
+<g ${an(during(18.6, 19.6, 0.15), "sc")}><rect x="12" y="96" width="250" height="21" rx="5" fill="${APP.light.bg}" stroke="${c.stop}" stroke-width="1.5" stroke-dasharray="4 3"/>${ui(20, 110.5, "Restaurant chapter: food, drink and ordering", 10, APP.light.ink, 600)}</g>
+<rect width="${PW}" height="${PH}" rx="17" fill="none" stroke="${c.muted}" stroke-width="2"/></g></g>`;
+
+  // Beside the phone: what has been checked so far, and which milestone is being built.
+  const [SX, SW] = [752, 106];
+  const checks = (a, b, list) =>
+    `<g ${an(during(a, b), `sc${last(b)}`)}>${list.map(([words, s], k) => `<g ${an(show(s))}><rect x="${SX}" y="${340 - (list.length - 1 - k) * 28}" width="${SW}" height="22" rx="11" fill="${c.bg}" stroke="${c.line}"/>${tick(SX + 12, 351 - (list.length - 1 - k) * 28)}${ui(SX + 23, 355 - (list.length - 1 - k) * 28, words, 10.5, c.ink)}</g>`).join("")}</g>`;
+  const starts = [9.5, 10.9, 11.5, 12.1, 12.6, 17.2, 17.5, 17.75, 18]; // when each milestone starts, and the scene's end
+  const counter = `<g ${an(during(9.5, 18), "sc")}>${ui(SX + SW / 2, 112, "milestone", 11, c.muted, 400, "middle")}${ui(SX + SW / 2, 172, "of 8", 11, c.muted, 400, "middle")}
+${starts
+  .slice(0, 8)
+  .map(
+    (s, k) =>
+      `<g ${an(during(s, starts[k + 1], 0.04), "sc")}>${ui(SX + SW / 2, 152, String(k + 1), 36, c.ink, 700, "middle")}</g><circle cx="${SX + SW / 2 - 42 + k * 12}" cy="188" r="4" fill="${c.blue}" ${an(turn(starts[k + 1] - 0.3, `fill:${c.idle}`, `fill:${c.blue}`))}/>`,
+  )
+  .join("")}</g>`;
+  const side = `${checks(5.5, 9.5, [
+    ["unit tests", 7.2],
+    ["browser tests", 7.9],
+    ["sample data", 8.2],
+    ["CI", 8.5],
+  ])}${counter}${checks(9.5, 18, [
+    ["test first", 13.8],
+    ["second agent", 15.6],
+  ])}
+${checks(18, 21.8, [
+  ["375 px", 18.8],
+  ["1280 px", 19.0],
+  ["light", 19.3],
+  ["dark", 20.6],
+])}${checks(21.8, 25.3, [
+    ["you approved", 23.2],
+    ["live tests 4/4", 24.2],
+    ["works offline", 24.5],
+  ])}${checks(25.3, LOOP, [
+    ["rule added", 27.0],
+    ["PR #10 merged", 27.6],
+  ])}`;
+
+  const rows = (list) => {
+    let [s, j] = [0, 0];
+    return list
+      .map(([when, kind, parts, secs]) => {
+        if (when === "skip") return ((j += kind), "");
         s = when ?? s;
-        const y = TOP + j * STEP;
+        const y = TOP + j++ * STEP;
         return kind === "type"
           ? kinds.type(y, parts, s, secs)
-          : `<g ${anim(appear(s))}>${kinds[kind](y, parts)}</g>`;
+          : `<g ${an(show(s))}>${kinds[kind](y, parts)}</g>`;
       })
-      .join("\n")}</g>`;
-  })
-  .join("\n")}
-${captions.map(([a, b, words], i) => `<g ${anim(during(a, b), `sc${last(i, captions)}`)}>${t(440, 392, words, "cap", 'text-anchor="middle"')}</g>`).join("\n")}`;
+      .join("\n");
+  };
+  const body = `<rect width="880" height="440" rx="14" fill="${c.banner}"/>
+<rect x="14.5" y="14.5" width="851" height="364" rx="8" fill="${c.bg}" stroke="${c.line}"/>
+${rail.map((g) => g.svg).join("")}${loop}
+<path d="M15 76H865M556.5 76V378" stroke="${c.line}"/>
+${terminal.map(([a, b, list]) => `<g ${an(during(a, b), `sc${last(b)}`)}>${rows(list)}</g>`).join("\n")}
+${question(1.5, 2.9, "Users", "Who is this app for, at least for v1?", ["Just me (Recommended)", "Me + a few friends", "Public product"], 0, 2.2)}
+${question(
+  2.9,
+  5.5,
+  "Script",
+  "Which script do you want to write?",
+  ["Simplified only (Recommended)", "Traditional only", "Both, chosen per deck"],
+  2,
+  3.9,
+  [
+    [3.3, "transform:translateY(0)"],
+    [3.4, `transform:translateY(${STEP}px)`],
+    [3.65, `transform:translateY(${STEP}px)`],
+    [3.75, `transform:translateY(${STEP * 2}px)`],
+  ],
+)}
+${spec}${phone}${side}
+${captions.map(([a, b, words]) => `<g ${an(during(a, b), `sc${last(b)}`)}>${t(440, 416, words, "cap", 'text-anchor="middle"')}</g>`).join("\n")}`;
 
   // Without motion (the reader asked for none, or the picture is printed) the last scene shows, complete.
-  const css = `.t{font:400 13.5px ui-monospace,SFMono-Regular,Menlo,Consolas,"Liberation Mono",monospace;white-space:pre}.r{font-size:14px}.cap{font-size:21px;font-weight:600}.sc,.cv{opacity:0}.end{opacity:1}@media (prefers-reduced-motion:no-preference){.an{animation:${LOOP}s linear infinite both}.cv{opacity:1}${[...frames].map(([name, rule]) => `@keyframes ${name}{${rule}}`).join("")}${at === null ? "" : `.an{animation-play-state:paused;animation-delay:-${at}s}`}}`;
+  const css = `.t{font:400 13px ui-monospace,SFMono-Regular,Menlo,Consolas,"Liberation Mono",monospace;white-space:pre}.r{font-size:14px}.cap{font-size:21px;font-weight:600}.sc,.cv{opacity:0}.end{opacity:1}@media (prefers-reduced-motion:no-preference){.an{animation:${LOOP}s linear infinite both}.cv{opacity:1}${[...frames].map(([rule, name]) => `@keyframes ${name}{${rule}}`).join("")}${at === null ? "" : `.an{animation-play-state:paused;animation-delay:-${at}s}`}}`;
   return svg(
     880,
-    424,
+    440,
     880,
-    "A 30 second replay of Callista building Hanzi Writer. The build command writes tests that fail, makes them pass and commits. A second agent reviews the work and finds that Save uses an old lookup, and the fix is committed. git-guard lets a commit run, asks before a push and blocks a force-push. Retro turns the mistake into a rule, a pull request adds it to the template, and every new app starts with it.",
+    "A 30 second replay of Callista building Hanzi Writer, with a terminal on the left and the app on the right. Interview asks questions and writes a spec. Bootstrap sets up the app with tests. Build writes a failing test, makes it pass and commits, one milestone at a time, and a second agent finds that Save uses an old lookup, which is fixed. Polish fixes a long name that overflows on a phone and checks the dark theme. Deploy asks before the push, and the app goes live. Retro turns the mistake into a rule in the template for the next app.",
     c,
     body,
     css,

@@ -23,11 +23,11 @@
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset=".github/assets/demo-dark.svg">
-    <img alt="A 30 second replay of Callista building an app: build writes tests that fail, makes them pass and commits; a second agent reviews the work and finds a bug, which is fixed; git-guard lets a commit run, asks before a push and blocks a force-push; retro turns the mistake into a rule, and every new app starts with it" src=".github/assets/demo-light.svg">
+    <img alt="A 30 second replay of Callista building an app, with a terminal on the left and the app on the right: interview asks questions and writes a spec; bootstrap sets up the app with tests; build writes a failing test first, one milestone at a time, and a second agent finds a bug, which is fixed; polish fixes a name that overflows on a phone; deploy asks before the push and the app goes live; retro turns the mistake into a rule for the next app" src=".github/assets/demo-light.svg">
   </picture>
 </p>
 
-<p align="center"><sub>Replayed from the Claude Code sessions that built <a href="https://github.com/Jay-Ahuja/hanzi-writer">Hanzi Writer</a>, shortened to 30 seconds. The git-guard lines are the hook's own answers.</sub></p>
+<p align="center"><sub>Replayed from the Claude Code sessions that built <a href="https://github.com/Jay-Ahuja/hanzi-writer">Hanzi Writer</a>, shortened to 30 seconds. The app on the right is a drawing of its real screens.</sub></p>
 
 ## Why Callista
 
