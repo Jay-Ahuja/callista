@@ -8,9 +8,9 @@
 <p align="center">A workflow for building apps with Claude Code, Codex and Antigravity.</p>
 
 <p align="center">
-  <a href="https://github.com/Jay-Ahuja/jay-ahuja-framework/actions/workflows/template-ci.yml"><img alt="Template CI" src="https://github.com/Jay-Ahuja/jay-ahuja-framework/actions/workflows/template-ci.yml/badge.svg"></a>
-  <a href="https://github.com/Jay-Ahuja/jay-ahuja-framework/actions/workflows/harness-smoke.yml"><img alt="Harness smoke (latest Next.js)" src="https://github.com/Jay-Ahuja/jay-ahuja-framework/actions/workflows/harness-smoke.yml/badge.svg"></a>
-  <a href="https://github.com/Jay-Ahuja/jay-ahuja-framework/releases"><img alt="Release" src="https://img.shields.io/github/v/release/Jay-Ahuja/jay-ahuja-framework"></a>
+  <a href="https://github.com/Jay-Ahuja/callista/actions/workflows/template-ci.yml"><img alt="Template CI" src="https://github.com/Jay-Ahuja/callista/actions/workflows/template-ci.yml/badge.svg"></a>
+  <a href="https://github.com/Jay-Ahuja/callista/actions/workflows/harness-smoke.yml"><img alt="Harness smoke (latest Next.js)" src="https://github.com/Jay-Ahuja/callista/actions/workflows/harness-smoke.yml/badge.svg"></a>
+  <a href="https://github.com/Jay-Ahuja/callista/releases"><img alt="Release" src="https://img.shields.io/github/v/release/Jay-Ahuja/callista"></a>
   <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-blue.svg"></a>
 </p>
 
