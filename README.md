@@ -26,14 +26,17 @@
 
 You need Git, Node.js 22 or newer, the [GitHub CLI](https://cli.github.com), and one of the three agents.
 
+> [!IMPORTANT]
+> **Using Codex?** When you first open the folder, trust it, then type `/hooks` and approve the git-guard hook. Until you do both, none of the protections are on. [How to check it worked](docs/GUIDE.md#codex-do-this-once-per-project).
+
 1. Click **Use this template** at the top of this page, name your repository and clone it.
 2. Open the folder in your agent and describe your app in a sentence:
 
-   | Agent       | Start it                | Then type                                                                |
-   | ----------- | ----------------------- | ------------------------------------------------------------------------ |
-   | Claude Code | run `claude`            | `/bootstrap-project a reading list where I add books and mark them read` |
-   | Codex       | run `codex`             | `$bootstrap-project a reading list where I add books and mark them read` |
-   | Antigravity | open the project folder | `/bootstrap-project a reading list where I add books and mark them read` |
+   | Agent       | Start it     | Then type                                                                |
+   | ----------- | ------------ | ------------------------------------------------------------------------ |
+   | Claude Code | run `claude` | `/bootstrap-project a reading list where I add books and mark them read` |
+   | Codex       | run `codex`  | `$bootstrap-project a reading list where I add books and mark them read` |
+   | Antigravity | run `agy`    | `/bootstrap-project a reading list where I add books and mark them read` |
 
 3. Answer a few questions and approve the plan. You get a running app with tests, sample data and CI.
 4. Build the first piece: `/build docs/specs/01-my-app-v1.md milestone 1`
@@ -132,7 +135,7 @@ A hook reads each command the way a shell would, so a force-push hidden inside a
   </picture>
 </p>
 
-It's a guardrail, not a sandbox: it can't see inside scripts or variables. [What is enforced](docs/guardrails.md) lists what it blocks, what it asks about and what it misses.
+It's a guardrail, not a sandbox: it can't see inside scripts or variables. In Codex it's off until you [approve it](docs/GUIDE.md#codex-do-this-once-per-project). [What is enforced](docs/guardrails.md) lists what it blocks, what it asks about and what it misses.
 
 ### Why it gets better with each app
 
@@ -172,7 +175,15 @@ The [full guide](docs/GUIDE.md) covers each one, plus one-time setup and trouble
 
 It's made for one developer starting a new app. The tested setup is Next.js, TypeScript, SQLite, Vitest and Playwright on Vercel. Other stacks get the same commands and rules, but nobody tests their setup here.
 
-Codex and Antigravity support is new. Hanzi Writer was built with Claude Code.
+How far each agent has been tested:
+
+| Agent       | Tested                                                                                                   |
+| ----------- | -------------------------------------------------------------------------------------------------------- |
+| Claude Code | Used to build real apps, including Hanzi Writer                                                          |
+| Codex       | The protections, a skill and the reviewer worked in real sessions. No app has been built start to finish |
+| Antigravity | Not tested. It's set up from Antigravity's documentation                                                 |
+
+The guide compares [what each one enforces](docs/GUIDE.md#choosing-your-agent-claude-code-codex-or-antigravity).
 
 | If you                                     | Look at                                                                                              |
 | ------------------------------------------ | ---------------------------------------------------------------------------------------------------- |
@@ -183,7 +194,7 @@ Codex and Antigravity support is new. Hanzi Writer was built with Claude Code.
 ## How it's tested
 
 - Rules come from problems found while building real apps. The [changelog](CHANGELOG.md) says which problem led to each one.
-- Every change to this repository runs tests on the command hook, the sync script and the skills.
+- Every change to this repository runs tests on the command hook, the sync script, the skills and the files made for each agent.
 - Once a week, the test setup runs against a new app on the latest Next.js, so a breaking release shows up here first.
 
 ## Contributing

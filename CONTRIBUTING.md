@@ -21,6 +21,12 @@ Thanks for helping improve the template. One rule matters more than the others: 
    ```
 5. Add a CHANGELOG entry under `## [Unreleased]`: what changed, and the problem that prompted it.
 
+## One source, three agents
+
+Edit skills, subagents and hooks in `.claude/`, then run `node scripts/agent-files.mjs` and commit the copies it writes to `.agents/` and `.codex/`. Never edit a copy: each one says "Generated from" at the top, and CI fails when it doesn't match. Rules every agent needs go in `AGENTS.md`, not `CLAUDE.md`. Write "the agent" or "you", not "Claude", unless it really is only about Claude Code.
+
+A change to the git-guard hook has to hold in every agent's format; `tests/template/agents.test.mjs` covers them.
+
 ## Writing skills
 
 - **Frontmatter:**
@@ -34,4 +40,4 @@ Thanks for helping improve the template. One rule matters more than the others: 
 
 ## Where things live
 
-`template.json` is the map. **templateOnly** files never reach apps. **managed** files are kept in sync by `/template-sync`. **merged** files are partly the app's, so changes to them reach apps as diffs to fold in, never as overwrites. A new file belongs in one of these lists, or it belongs to apps. (The template's own LICENSE and CHANGELOG are template-only, so they don't become each app's. Apps carry `.claude/LICENSE` for the template files they contain.)
+`template.json` is the map. **templateOnly** files never reach apps. **managed** files are kept in sync by `/template-sync`. **merged** files are partly the app's, so changes to them reach apps as diffs to fold in, never as overwrites. **generated** files are never synced: `scripts/agent-files.mjs` writes them again in the app. A new file belongs in one of these lists, or it belongs to apps. (The template's own LICENSE and CHANGELOG are template-only, so they don't become each app's. Apps carry `.claude/LICENSE` for the template files they contain.)

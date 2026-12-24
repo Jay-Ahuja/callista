@@ -1,5 +1,5 @@
 {
-  "$comment": "Which files are the template's, which ones /template-sync keeps in sync in your apps, and which ones need a careful merge. Everything not listed belongs to the app.",
+  "$comment": "Which files are the template's, which ones /template-sync keeps in sync in your apps, and which ones need a careful merge. `generated` files are copies written by scripts/agent-files.mjs. Everything not listed belongs to the app.",
   "name": "callista",
   "templateOnly": [
     "README.md",
@@ -33,9 +33,16 @@
     "docs/reference/pre-commit/",
     "scripts/template-sync.mjs",
     "scripts/template-pr.mjs",
+    "scripts/agent-files.mjs",
+    ".codex/hooks.json",
+    ".codex/config.toml",
+    ".agents/hooks.json",
     ".claude/LICENSE"
   ],
+  "movedFrom": { "AGENTS.md": "CLAUDE.md" },
+  "generated": [".agents/skills/", ".agents/agents/", ".codex/agents/", ".codex/rules/git-guard.rules"],
   "merged": [
+    "AGENTS.md",
     "CLAUDE.md",
     ".claude/settings.json",
     ".claude/rules/frontend.md",
