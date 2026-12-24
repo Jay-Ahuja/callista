@@ -11,7 +11,7 @@ This app was created from the template at some version. "Use this template" copi
 
 ## 1. Find the versions
 
-- Read the `Template: <repo URL> vX.Y.Z` line at the top of CLAUDE.md.
+- Read the `Template: <repo URL> vX.Y.Z` line at the top of AGENTS.md (CLAUDE.md in apps from before v4).
   - If it's missing, ask the user for the template's URL and which version the app started from.
   - If they don't know, run the dry run below with `--from v0.0.0`: it stops and names the release closest to this app's files. Offer that one.
 - Clone the template at full depth (sync needs its history) into a new temp folder: run `mktemp -d`, then `git clone <url> <that folder>/template`. Below, `<clone>` is that path; write it out in full each time, since shell variables don't carry over between commands.
@@ -32,7 +32,7 @@ The report sorts every template-managed file (listed in the template's `template
 
 - **safe:** you never changed it, so it can be updated, added or deleted as-is
 - **need a decision:** both you and the template changed it
-- **merge into your copy:** files that are always partly yours (CLAUDE.md, settings.json, frontend and backend rules, guardrails, .gitignore)
+- **merge into your copy:** files that are always partly yours (AGENTS.md, CLAUDE.md, settings.json, frontend and backend rules, guardrails, .gitignore)
 - **already up to date**
 
 ## 3. Show the plan, then ask
@@ -53,10 +53,12 @@ Ask before applying.
    - Resolve each conflict marker, keeping the user's intent and the template's fix.
    - When the two genuinely can't both be kept, ask.
 3. **Files to merge into your copy:**
+   - If the report says "move your CLAUDE.md here first" (upgrades from before v4): `git mv CLAUDE.md AGENTS.md`, then make CLAUDE.md the template's one-line import. Keep any line that only concerns Claude Code in CLAUDE.md, below the import.
    - Read `.template-sync/<file>.upstream.diff` and apply its _intent_ to the app's own version.
-   - Never paste the template's file over the app's. CLAUDE.md keeps its Commands. `settings.json` keeps the app's `allow` entries, and gains the template's new `ask`, `deny` and `hooks` entries. The rules files keep the app's path globs.
+   - Never paste the template's file over the app's. AGENTS.md keeps its Commands. `settings.json` keeps the app's `allow` entries, and gains the template's new `ask`, `deny` and `hooks` entries. The rules files keep the app's path globs.
 4. Follow any upgrade steps the CHANGELOG calls out, for example "copy `tsconfig.build.json` from the reference harness".
-5. Update the CLAUDE.md line to `Template: <url> <target>`, then delete `.template-sync/` and the temp folder.
+5. Run `node scripts/agent-files.mjs`: it rewrites the copies of the skills and subagents that Codex and Antigravity read. If it reports a file in the way, that one is the user's; ask.
+6. Update the AGENTS.md line to `Template: <url> <target>`, then delete `.template-sync/` and the temp folder.
 
 ## 5. Verify and commit
 

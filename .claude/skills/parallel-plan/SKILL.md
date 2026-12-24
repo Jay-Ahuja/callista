@@ -22,7 +22,9 @@ Feature: $ARGUMENTS
 Finish with the exact commands to launch each task in its own terminal:
 
 ```sh
-claude --worktree <slug>
+claude --worktree <slug>       # Claude Code
+codex --worktree               # Codex
+# any other agent: git worktree add ../<app>-<slug> -b <slug>, then start it in that folder
 # then inside that session:
 /implement-task docs/tasks/<NN>-<slug>.md
 ```

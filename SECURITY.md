@@ -1,6 +1,6 @@
 # Security
 
-This template's guardrails (`.claude/settings.json` and the git-guard hook in `.claude/hooks/git-guard.mjs`) are meant to stop an AI agent from doing destructive or irreversible things: force-pushing, skipping checks, deleting history, reading `.env` files. They are guardrails, not a sandbox.
+This template's guardrails (`.claude/settings.json` and the git-guard hook in `.claude/hooks/git-guard.mjs`) are meant to stop an AI agent (Claude Code, and Codex and Antigravity through `.codex/` and `.agents/hooks.json`) from doing destructive or irreversible things: force-pushing, skipping checks, deleting history, reading `.env` files. They are guardrails, not a sandbox. In Codex they are off until you trust the folder and approve the hook with `/hooks`.
 
 **Found a way around them?** For example, a command spelling that force-pushes without being blocked, or a way to read secrets. Please report it **privately** through GitHub's "Report a vulnerability" (Security tab), not in a public issue. Include the exact command or steps.
 

@@ -1,0 +1,5 @@
+# Codex settings for this project. Codex reads this file only after you trust the folder.
+
+# When a command needs approval, ask you. With "auto_review", another model answers instead: it let `rm -rf` through
+# without asking anyone. With "user", `codex exec` can't ask, so it refuses the command.
+approvals_reviewer = "user"

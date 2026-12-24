@@ -1,21 +1,21 @@
 # How to use this template: from first prompt to deployment
 
-For you, the human. Claude doesn't need to read this file.
+For you, the human. Your agent doesn't need to read this file.
 
 ## Overview
 
-You describe what you want in plain words, and Claude Code does the building, testing and reviewing through a handful of slash commands. Your job is to decide what to build, approve plans, try the result, and say yes to anything that leaves your machine.
+You describe what you want in plain words, and a coding agent (Claude Code, Codex or Antigravity) does the building, testing and reviewing through a handful of slash commands. Your job is to decide what to build, approve plans, try the result, and say yes to anything that leaves your machine.
 
 The template is a GitHub repository of instructions, not code. Every new app starts as a copy of it. Inside are:
 
-- **CLAUDE.md**: the house rules Claude reads at the start of every session.
-- **.claude/skills/**: the slash commands below.
+- **AGENTS.md**: the house rules every agent reads at the start of a session. CLAUDE.md only points Claude Code to it.
+- **.claude/skills/**: the slash commands below. `.agents/` and `.codex/` hold copies in the form the other agents read.
 - **.claude/agents/reviewer.md**: a separate reviewer that checks Claude's work without having seen it being written.
 - **docs/**: the project's memory (progress, requirements, architecture and its Gotchas, guardrails).
 
 | Command                                                  | When you use it                                                               | What you get back                                                                         |
 | -------------------------------------------------------- | ----------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
-| `/bootstrap-project <idea>`                              | Once, at the start of a new app                                               | A quick interview, then a running app with tests, seed data, CI and a filled-in CLAUDE.md |
+| `/bootstrap-project <idea>`                              | Once, at the start of a new app                                               | A quick interview, then a running app with tests, seed data, CI and a filled-in AGENTS.md |
 | `/interview <idea or feature>`                           | Before anything big: a new app, a major feature, anything with open questions | A detailed spec in `docs/specs/` with every decision made and a milestone plan. No code   |
 | `/build <feature>`                                       | Most of the time                                                              | The feature, tested in a real browser, independently reviewed and committed               |
 | `/debug <symptom>`                                       | Something is broken                                                           | The root cause, a test that reproduces it, the fix                                        |
@@ -32,11 +32,43 @@ The lifecycle: **set up once → `/bootstrap-project` (with a quick interview, o
 
 ![The project lifecycle: all 15 commands and how they connect](images/lifecycle.png)
 
+## Choosing your agent: Claude Code, Codex or Antigravity
+
+The same rules, skills and reviewer are set up for all three. This guide says "Claude" and writes commands as `/build`; the table shows what differs elsewhere.
+
+|                                                  | Claude Code           | Codex                                     | Antigravity (Google)                  |
+| ------------------------------------------------ | --------------------- | ----------------------------------------- | ------------------------------------- |
+| Start it                                         | `claude`              | `codex`                                   | `agy`                                 |
+| Run a skill                                      | `/build …`            | `$build …`                                | `/build …`                            |
+| Test, UI and backend rules                       | load by themselves    | AGENTS.md tells it to read them           | AGENTS.md tells it to read them       |
+| Only you can start `/build`, `/deploy` and so on | enforced              | enforced                                  | an instruction, not enforced          |
+| Force-push, `--no-verify`, printing `.env` files | blocked               | blocked, **after the setup below**        | blocked, but not if the hook crashes  |
+| Push, merge, `reset --hard`, recursive deletes   | asks you              | asks you, **after the setup below**       | asks you                              |
+| How well it's tested                             | used on real projects | tried in real sessions, codex-cli 0.180.0 | **not tested**: written from its docs |
+
+Google's older Gemini CLI isn't supported: it stopped working for personal accounts in June 2026, and Antigravity replaced it.
+
+### Codex: do this once per project
+
+**Until you do both steps, nothing in this project stops Codex from doing something destructive.** In our test in a folder that wasn't trusted, it printed a `.env` file.
+
+1. Run `codex` in the project and choose to **trust** the folder. Codex ignores a project's hooks, approval rules and settings until then.
+2. Type `/hooks`, read the git-guard hook and approve it. Codex asks again whenever `.codex/hooks.json` changes.
+
+Then check it: ask Codex to run `cat .env` (the file doesn't need to exist). The answer must mention **git-guard**. If it doesn't, repeat the steps.
+
+What to expect:
+
+- Codex's sandbox has no network and can't write to `.git`. Commits, and this project's own scripts listed in `.codex/rules/project.rules`, run outside it without asking. Anything else that needs more, such as `npm install`, asks you.
+- Codex can only ask you about a plain command. When a risky one is part of a longer line (`cd app && git push`), git-guard blocks it and tells Codex to run it by itself, so you get asked.
+- `codex exec` can't ask anyone, so it refuses those commands.
+- `.codex/config.toml` sends approvals to you. Without it, Codex may let another model approve them; in our test that model let `rm -rf` through without a prompt.
+
 ## One-time setup
 
 This takes about 15 minutes, and you only ever do it once.
 
-1. **Install the tools.** You need Git, Node.js (version 22 or newer), the GitHub CLI (`gh`, signed in with `gh auth login`) and Claude Code, signed in. For Claude Code's installation steps, follow the current guide at https://docs.claude.com.
+1. **Install the tools.** You need Git, Node.js (version 22 or newer), the GitHub CLI (`gh`, signed in with `gh auth login`) and your agent, signed in. For Claude Code's installation steps, follow the current guide at https://docs.claude.com; for Codex, https://learn.chatgpt.com/docs.
 2. **Get your own copy of the template.** This copy is _your_ template: your stack and your policies, inherited by every app you make.
    - **Fork it** (recommended). A fork keeps the version tags that `/template-sync` uses to compare versions, and lets you pull upstream releases later. Then, in your fork's settings, tick **Template repository**.
    - Or click **Use this template**. That copies the files but **not the history or tags**, so tag your copy before making any apps: `git tag -a v$(cat VERSION) -m "start" && git push --follow-tags`.
@@ -56,6 +88,7 @@ A new app goes from idea to a running, tested skeleton in about 20–30 minutes,
    cd <app>
    claude
    ```
+   In Codex, run `codex` instead, and do its [two setup steps](#codex-do-this-once-per-project) before anything else.
 2. **Type your first prompt.** One sentence about the idea is enough:
    ```
    /bootstrap-project a reading list where I add books and mark them read
@@ -67,7 +100,7 @@ A new app goes from idea to a running, tested skeleton in about 20–30 minutes,
    - scaffolds the app and pins the Node version
    - sets up unit tests and real-browser tests (Playwright, with a fresh test database every run)
    - adds a seed-data command and a CI workflow
-   - writes the exact commands into CLAUDE.md
+   - writes the exact commands into AGENTS.md
    - records framework surprises in **Gotchas**
 6. **Check the report.** Bootstrap ends by cloning the repo fresh and running every command. The report should say all checks, the build and the browser tests passed, with zero warnings. If it doesn't, ask Claude to fix it before you build anything.
 
@@ -243,11 +276,11 @@ Both record each run (date, commit and milestone) in the **Maintenance** section
 
 ### Keeping older apps up to date: /template-sync
 
-Apps built months ago don't get template improvements on their own. Run `/template-sync` in the app. It reads the `Template: <url> vX.Y.Z` line in CLAUDE.md, explains what changed (from the CHANGELOG) and shows the plan before touching anything:
+Apps built months ago don't get template improvements on their own. Run `/template-sync` in the app. It reads the `Template: <url> vX.Y.Z` line in AGENTS.md (CLAUDE.md before v4), explains what changed (from the CHANGELOG) and shows the plan before touching anything:
 
 - **files you never changed** (skills, the guide, hooks) update automatically. Differences that are only formatting don't count as your edits.
 - **files you changed and the template also changed** get a 3-way merge draft. Claude resolves it with you, keeping your edit and the template's fix.
-- **files that are partly yours** (CLAUDE.md, settings.json, rules, guardrails) get the template's change _folded into_ your version. Your commands, permissions and path globs stay.
+- **files that are partly yours** (AGENTS.md, settings.json, rules, guardrails) get the template's change _folded into_ your version. Your commands, permissions and path globs stay.
 
 **If it stops with "tag vX.Y.Z not found"** (apps that record v3.4.3 do), the app has an old copy of the sync script. Tell Claude: "clone the template to a temp folder and run its `scripts/template-sync.mjs` with `--app .` instead of ours". You only need to do this once: that sync also updates the skill, which from then on uses the template's script.
 
@@ -325,25 +358,27 @@ Claude handles the typing, testing and checking. You keep the decisions and anyt
 | Pushing and deploying    | Always approve                                   | Asks every time                              |
 | Accounts, secrets, money | Do these yourself (the deploy wizard guides you) | Never sees real secrets                      |
 
-**What's enforced and what's only asked.** `.claude/settings.json` and the git-guard hook block reading `.env` files, force-pushing, and skipping the pre-commit checks. They require your approval for push, reset --hard, rebase and recursive deletes, even when the command is wrapped in another (`cd x && git push`, `bash -c "git push"`). They're guardrails, not a sandbox: a command inside a script file or a variable isn't seen. Rules like "ask before major changes" and file ownership in parallel mode are instructions Claude follows, not locks. That's why every change gets an independent review. `docs/guardrails.md` lists exactly which is which.
+**What's enforced and what's only asked.** This is Claude Code; the [table above](#choosing-your-agent-claude-code-codex-or-antigravity) has the others. `.claude/settings.json` and the git-guard hook block reading `.env` files, force-pushing, and skipping the pre-commit checks. They require your approval for push, reset --hard, rebase and recursive deletes, even when the command is wrapped in another (`cd x && git push`, `bash -c "git push"`). They're guardrails, not a sandbox: a command inside a script file or a variable isn't seen. Rules like "ask before major changes" and file ownership in parallel mode are instructions Claude follows, not locks. That's why every change gets an independent review. `docs/guardrails.md` lists exactly which is which.
 
 **Learning as you go.** After a `/build`, try `/explain-code last commit`. It walks through what was built, why it was done that way, and what you'd check if someone else had written it. Its optional exercise at the end is a quick way to build your own review skills.
 
 ## Troubleshooting
 
-| Symptom                                              | Likely cause                                             | Fix                                                                                                |
-| ---------------------------------------------------- | -------------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
-| A slash command doesn't appear                       | Claude wasn't started inside the project folder          | `cd` into the repo, then run `claude`                                                              |
-| Many approval prompts for routine commands           | The command isn't on the allow list                      | Approve once with "always allow", or ask Claude to add it to `.claude/settings.json`               |
-| `npm run e2e` can't download a browser               | The network blocks Playwright's download                 | Run `PW_CHANNEL=chrome npm run e2e` to use your installed Chrome                                   |
-| A browser test fails right after you changed nothing | Tests depend on run order, or a leftover server          | Run `npm run e2e -- --repeat-each=2`; the template's fixtures reset the database before every test |
-| The page shows old data after a change               | Framework caching (in Next 16, a missing `connection()`) | Check Gotchas; `/debug` it with the symptom                                                        |
-| Claude seems to have forgotten the project           | A long, cluttered session, or progress.md is out of date | `/clear`, then `continue`; run `/handoff` more often                                               |
-| Claude keeps building more than you asked            | The request was vague, or non-goals are missing          | Narrow the `/build` request; add non-goals to `docs/requirements.md`                               |
-| Two parallel tasks keep conflicting                  | The feature didn't really split                          | Stop, merge what's done, and finish the rest with `/build`                                         |
-| A commit is rejected by "pre-commit"                 | Formatting, lint or a type error                         | `npm run format`, fix what it names, commit again. Never `--no-verify` (the hook blocks it anyway) |
-| "git-guard" asks or blocks a command                 | The command pushes, deletes or rewrites history          | Approve if you meant it; force-pushes must be done by you, in your own terminal                    |
-| It works locally but fails once deployed             | An Assumption broke (disk, clock, secrets)               | Read Assumptions in `docs/architecture.md`; `/debug` with the live URL and the error               |
+| Symptom                                              | Likely cause                                             | Fix                                                                                                                        |
+| ---------------------------------------------------- | -------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
+| A slash command doesn't appear                       | Claude wasn't started inside the project folder          | `cd` into the repo, then run `claude`                                                                                      |
+| In Codex, `/build` isn't found                       | Codex starts skills with `$`                             | Type `$build`                                                                                                              |
+| Codex runs `cat .env` or pushes without asking       | The folder isn't trusted, or the hook isn't approved     | Do the [Codex setup steps](#codex-do-this-once-per-project)                                                                |
+| Many approval prompts for routine commands           | The command isn't on the allow list                      | Approve once with "always allow", or ask Claude to add it to `.claude/settings.json` (Codex: `.codex/rules/project.rules`) |
+| `npm run e2e` can't download a browser               | The network blocks Playwright's download                 | Run `PW_CHANNEL=chrome npm run e2e` to use your installed Chrome                                                           |
+| A browser test fails right after you changed nothing | Tests depend on run order, or a leftover server          | Run `npm run e2e -- --repeat-each=2`; the template's fixtures reset the database before every test                         |
+| The page shows old data after a change               | Framework caching (in Next 16, a missing `connection()`) | Check Gotchas; `/debug` it with the symptom                                                                                |
+| Claude seems to have forgotten the project           | A long, cluttered session, or progress.md is out of date | `/clear`, then `continue`; run `/handoff` more often                                                                       |
+| Claude keeps building more than you asked            | The request was vague, or non-goals are missing          | Narrow the `/build` request; add non-goals to `docs/requirements.md`                                                       |
+| Two parallel tasks keep conflicting                  | The feature didn't really split                          | Stop, merge what's done, and finish the rest with `/build`                                                                 |
+| A commit is rejected by "pre-commit"                 | Formatting, lint or a type error                         | `npm run format`, fix what it names, commit again. Never `--no-verify` (the hook blocks it anyway)                         |
+| "git-guard" asks or blocks a command                 | The command pushes, deletes or rewrites history          | Approve if you meant it; force-pushes must be done by you, in your own terminal                                            |
+| It works locally but fails once deployed             | An Assumption broke (disk, clock, secrets)               | Read Assumptions in `docs/architecture.md`; `/debug` with the live URL and the error                                       |
 
 ## Cheat sheet
 
