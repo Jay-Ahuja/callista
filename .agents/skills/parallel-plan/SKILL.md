@@ -5,6 +5,8 @@ description: Parallel mode, step 1 — split a feature into independent tasks wi
 
 <!-- Generated from .claude/skills/parallel-plan/SKILL.md by scripts/agent-files.mjs. Edit that file, not this one. -->
 
+**Only the user starts this skill.** If they didn't type its name, stop here and reply with the command to type.
+
 Feature: (the text typed after this skill's name, or the request you started it for)
 
 1. Read docs/progress.md, docs/architecture.md, the feature's spec in `docs/specs/` and the relevant code.

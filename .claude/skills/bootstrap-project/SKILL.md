@@ -5,6 +5,8 @@ argument-hint: <app idea>
 disable-model-invocation: true
 ---
 
+**Only the user starts this skill.** If they didn't type its name, stop here and reply with the command to type.
+
 Idea: $ARGUMENTS
 
 1. **Spec first.**

@@ -425,6 +425,10 @@ function inspectGit(all, add) {
     case "worktree":
       if (operands[0] === "remove" && force) add("ask", "deletes a worktree with its uncommitted work.");
       break;
+    case "merge":
+      // In Claude Code settings.json asks, so that you can turn it off there (docs/guardrails.md).
+      if (agent !== "claude") add("ask", "merges a branch.");
+      break;
     case "rebase":
       add("ask", "rewrites history.");
       break;
@@ -488,14 +492,38 @@ function isEnvFile(file) {
 }
 
 // --- anything that leaves your machine ---
+// Production deploys. Previews and drafts are left alone. A new host also needs its commands in codex-rules.mjs.
+const vercel = ({ starts, longs, args }) =>
+  longs.includes("--prod") ||
+  /(^| )--target[= ]production( |$)/.test(args.join(" ")) ||
+  starts("promote") ||
+  starts("rollback");
+const netlify = ({ starts, longs, shorts }) =>
+  starts("deploy") && (longs.includes("--prod") || shorts.has("p"));
+const fly = ({ starts }) => starts("deploy");
+const DEPLOYS = {
+  vercel,
+  vc: vercel,
+  netlify,
+  ntl: netlify,
+  fly,
+  flyctl: fly,
+  wrangler: ({ starts }) => starts("deploy") || starts("pages", "deploy"),
+  firebase: ({ starts }) => starts("deploy"),
+  railway: ({ starts }) => starts("up"),
+};
+const PACKAGE_MANAGERS = ["npm", "pnpm", "yarn", "bun"];
 function inspectPublishing(bin, args, add) {
-  const { operands, longs } = parseArgs(args, { values: "R", longs: ["--repo"] });
+  const { operands, longs, shorts } = parseArgs(args, { values: "R", longs: ["--repo", "--target"] });
   const starts = (...w) => w.every((x, i) => operands[i] === x);
-  if (["npm", "pnpm", "yarn", "bun"].includes(bin) && (starts("publish") || starts("npm", "publish")))
-    add("ask", "publishes a package.");
+  if (PACKAGE_MANAGERS.includes(bin)) {
+    if (starts("publish") || starts("npm", "publish")) add("ask", "publishes a package.");
+    const script = operands[0] === "run" ? operands[1] : bin === "yarn" ? operands[0] : undefined;
+    if (/^deploy(:prod(uction)?)?$/.test(script)) add("ask", "deploys to production.");
+  }
   if (bin === "gh" && starts("pr", "merge")) add("ask", "merges a pull request.");
   if (bin === "gh" && starts("repo", "delete")) add("ask", "deletes a GitHub repository.");
-  if ((bin === "vercel" || bin === "vc") && longs.includes("--prod")) add("ask", "deploys to production.");
+  if (DEPLOYS[bin]?.({ starts, longs, shorts, args })) add("ask", "deploys to production.");
 }
 
 // ---------------------------------------------------------------------------------------------

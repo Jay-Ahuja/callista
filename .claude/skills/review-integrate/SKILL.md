@@ -5,6 +5,8 @@ argument-hint: "[merge] [task files or branch names — defaults to all tasks wi
 disable-model-invocation: true
 ---
 
+**Only the user starts this skill.** If they didn't type its name, stop here and reply with the command to type.
+
 Integrate: $ARGUMENTS
 
 1. List the task branches (`git worktree list`, `git branch`) and match them to docs/tasks/ files. Skip any whose Handoff isn't filled in, and say so.

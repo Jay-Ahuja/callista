@@ -5,6 +5,8 @@ argument-hint: "[area or folder — defaults to the whole app]"
 disable-model-invocation: true
 ---
 
+**Only the user starts this skill.** If they didn't type its name, stop here and reply with the command to type.
+
 Review: $ARGUMENTS
 
 AI-built code decays fast: every feature adds a little duplication and a few leaky helpers. This pass finds the **few changes that make the codebase easier to change next time**, not a list of every nitpick.

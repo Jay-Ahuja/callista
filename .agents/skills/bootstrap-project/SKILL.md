@@ -5,6 +5,8 @@ description: Set up a new app from this template — scope, stack, scaffolding, 
 
 <!-- Generated from .claude/skills/bootstrap-project/SKILL.md by scripts/agent-files.mjs. Edit that file, not this one. -->
 
+**Only the user starts this skill.** If they didn't type its name, stop here and reply with the command to type.
+
 Idea: (the text typed after this skill's name, or the request you started it for)
 
 1. **Spec first.**

@@ -5,6 +5,8 @@ description: Take the app from local to a live URL — fix every Assumption that
 
 <!-- Generated from .claude/skills/deploy/SKILL.md by scripts/agent-files.mjs. Edit that file, not this one. -->
 
+**Only the user starts this skill.** If they didn't type its name, stop here and reply with the command to type.
+
 Deploy to: (the text typed after this skill's name, or the request you started it for)
 
 ## 1. Check readiness
