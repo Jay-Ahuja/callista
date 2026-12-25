@@ -6,7 +6,7 @@
 // message may mention `git push --force`. It answers:
 //   deny: force-push, skipping or turning off the commit hooks, destroying history, deleting the project, its .git or
 //         anything outside the project and temp folders, printing a .env file
-//   ask:  push, throwing away uncommitted work, recursive deletes, publishing, merging a pull request
+//   ask:  push, rewriting history, throwing away uncommitted work, recursive deletes, publishing, merging a pull request
 // Anything else: no decision (normal permission rules apply).
 //
 // It's a guardrail, not a sandbox. It can't see inside variables ($CMD), scripts, aliases or other languages.
@@ -348,6 +348,7 @@ const GIT_VALUES = {
   restore: { values: "s", longs: ["--source"] },
   clean: { values: "e", longs: ["--exclude"] },
   config: { values: "f", longs: ["--file", "--type", "--default"] },
+  "update-ref": { values: "m" },
 };
 const RUNS_HOOKS = new Set(["commit", "push", "merge", "pull", "rebase", "am", "cherry-pick", "revert"]);
 const HOOKS_OFF = "turns off or replaces the commit hooks. Fix what the checks report instead.";
@@ -438,6 +439,7 @@ function inspectGit(all, add) {
       break;
     case "update-ref":
       if (shorts.has("d")) add("deny", "deletes history.");
+      else add("ask", "moves a branch or other ref, which can rewrite history."); // any ref: Codex rules can't read its name
       break;
     case "filter-branch":
     case "filter-repo":

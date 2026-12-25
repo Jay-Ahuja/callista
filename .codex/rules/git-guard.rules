@@ -23,6 +23,13 @@ prefix_rule(
 )
 
 prefix_rule(
+    pattern = ["git","update-ref"],
+    decision = "prompt",
+    justification = "Moves a branch or other ref, which can rewrite history.",
+    match = ["git update-ref refs/heads/feature HEAD~1"],
+)
+
+prefix_rule(
     pattern = ["git","reset","--hard"],
     decision = "prompt",
     justification = "Throws away uncommitted work.",

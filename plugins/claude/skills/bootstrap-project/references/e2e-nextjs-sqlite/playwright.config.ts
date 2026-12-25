@@ -1,11 +1,16 @@
 import { defineConfig, devices } from "@playwright/test";
+import { createHash } from "node:crypto";
 import os from "node:os";
 import path from "node:path";
 
 // One fresh database per run. Set once in the runner process; workers and the
 // web server inherit it, so tests and app always point at the same file.
 process.env.SHELF_DB ??= path.join(os.tmpdir(), `shelf-e2e-${process.pid}-${Date.now()}.db`);
-const PORT = Number(process.env.E2E_PORT ?? 3300);
+// A port of its own for each checkout, so two worktrees can run their tests at once. It comes from this folder's path,
+// not from asking for a free one: Playwright loads this file again in every worker, and each must get the same port.
+const folder = import.meta.dirname;
+const hash = createHash("sha256").update(folder).digest().readUInt32BE();
+const PORT = Number(process.env.E2E_PORT ?? 20_000 + (hash % 10_000));
 // Live mode: E2E_BASE_URL=https://your-app.example npm run e2e -- --grep @live
 // Tests a deployed site: no local server, and only tests tagged @live (read-only, no seeding).
 const LIVE_URL = process.env.E2E_BASE_URL;

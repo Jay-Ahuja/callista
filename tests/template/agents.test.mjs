@@ -301,7 +301,14 @@ test("the same commands need approval in every agent", () => {
       command,
     );
   for (const { example } of CODEX_PROMPT) same(example, "ask");
-  for (const c of ["git push --force", "git commit --no-verify -m x", "cat .env", "rm -rf .git"])
+  same("git update-ref refs/heads/feature abc123", "ask"); // named here too, so dropping its Codex rule can't pass
+  for (const c of [
+    "git push --force",
+    "git commit --no-verify -m x",
+    "cat .env",
+    "rm -rf .git",
+    "git update-ref -d refs/heads/old",
+  ])
     same(c, "deny");
   for (const c of ["git status", "npm test", "vercel", "npm run build", "git switch main"]) same(c, "none");
 });

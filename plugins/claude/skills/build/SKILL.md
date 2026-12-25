@@ -15,7 +15,7 @@ Build: $ARGUMENTS
    - Read docs/progress.md, the Gotchas and Assumptions in docs/architecture.md, and only the code this touches.
    - **An acceptance criterion that rests on third-party behaviour nobody has observed is an assumption, not a fact.** Mirror it into architecture.md's Assumptions and say it is unverified until a real run. Writing it only as an AC makes it read as settled, and the code, the tests and later milestones all get built on it.
    - **An Assumption whose deadline or "Breaks at" is this work** is checked now, or the user is asked to check or postpone it. Never move its deadline yourself.
-   - **If a spec covers this work** (the argument names one, or `docs/specs/` has an approved spec for it), read it. Its decisions, flows, edge cases and the milestone's acceptance criteria define the scope; don't re-ask what it already decided. If building shows the spec is wrong or incomplete, stop, propose the change, and record it in the spec's Decision log.
+   - **If a spec covers this work** (the argument names one, or `docs/specs/` has an approved spec for it), read it. Its decisions, flows, edge cases and the milestone's acceptance criteria define the scope; don't re-ask what it already decided. If building shows the spec is wrong or incomplete, stop, propose the change, and record it in the spec's Decision log. Loosening one of its rules for some cases is such a change: build the strict version and ask, never the loose one with a note.
    - **With no spec:**
      - If it's **small** (see Workflow in AGENTS.md), do it the small way and skip the steps below.
      - If the request is vague in a way that changes what you'd build, ask up to 3 short questions.
