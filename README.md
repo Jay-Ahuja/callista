@@ -66,10 +66,63 @@ This example comes from [Hanzi Writer](https://github.com/Jay-Ahuja/hanzi-writer
 
 ## Get started
 
-You need Git, Node.js 22 or newer, the [GitHub CLI](https://cli.github.com), and one of the three agents.
+You need Git, Node.js 22 or newer, the [GitHub CLI](https://cli.github.com), and one of the three agents. Then pick one:
+
+- **[Install the plugin](#install-the-plugin)** (new): install it once and use it for every app, with no template to copy.
+- **[Use the template](#use-the-template)**: each app gets its own copy of the workflow, which you can edit and update with `/template-sync`.
 
 > [!IMPORTANT]
 > **Codex needs some setup first.** Trust the project folder, then type `/hooks` and approve the git-guard hook. The protections are off until you do both. The [Codex page](docs/start/codex.md) shows how to check them.
+
+### Install the plugin
+
+1. Install it once per computer.
+
+   **Claude Code**
+
+   ```sh
+   claude plugin marketplace add Jay-Ahuja/callista
+   claude plugin install callista@callista
+   ```
+
+   **Codex**
+
+   ```sh
+   codex plugin marketplace add Jay-Ahuja/callista
+   codex plugin add callista@callista
+   ```
+
+   **Antigravity** (not tested)
+
+   ```sh
+   git clone https://github.com/Jay-Ahuja/callista
+   agy plugin install ./callista/plugins/antigravity
+   ```
+
+2. Open your agent in a new, empty folder and describe the app in one sentence:
+
+   | Agent       | Type this                                    |
+   | ----------- | -------------------------------------------- |
+   | Claude Code | `/callista:bootstrap-project a reading list` |
+   | Codex       | `$callista:bootstrap-project a reading list` |
+   | Antigravity | `/bootstrap-project a reading list`          |
+
+   Codex adds its files, then stops until you trust the folder and approve git-guard. Then type the same command again.
+
+3. Answer a few questions and approve the plan. The result is a running app with tests, sample data and CI.
+4. Type `continue` in a new session to build the first milestone.
+
+The other commands start with `callista:` too, such as `/callista:build`. Antigravity uses the short names.
+
+Before you install it:
+
+- **Updating the plugin doesn't update the files it added to your apps,** such as AGENTS.md and the rules. `/template-sync` isn't in the plugin yet.
+- **In Claude Code and Antigravity, [git-guard](#safety) runs in all your projects** while the plugin is on. In Codex, it's added to each app.
+- **Don't use it in an app made from the template,** which has its own copy of the skills.
+
+To update it, see the page for [Claude Code](plugins/claude/README.md#update), [Codex](plugins/codex/README.md#update) or [Antigravity](plugins/antigravity/README.md#update).
+
+### Use the template
 
 1. Click **Use this template** at the top of this page, name your repository and clone it.
 2. Open the folder in your agent:
@@ -152,6 +205,8 @@ Two setups are tested every week on the latest versions, both with TypeScript, V
 | Claude Code | Used to build real apps, including Hanzi Writer. Passed all six [behaviour tests](docs/GUIDE.md#what-each-agent-really-did) |
 | Codex       | Passed all six [behaviour tests](docs/GUIDE.md#what-each-agent-really-did). No app has been built start to finish           |
 | Antigravity | Not tested. Set up from its documentation                                                                                   |
+
+The plugins are newer. One small app has been set up and taken through its first milestone with each of the Claude Code and Codex plugins.
 
 ## Contributing
 

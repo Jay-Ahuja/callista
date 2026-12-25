@@ -38,7 +38,7 @@ Tags matter: `/template-sync` uses them to compare versions. Never move or delet
 
 ## What nobody has checked about the plugins
 
-Check these before telling anyone to install one:
+The README offers the plugins and says they are new. Check these before the release that includes them:
 
 - **Only one small app has been built with each of the Claude Code and Codex plugins** (2026-12-24, Claude Code 2.1.354 and codex-cli 0.180.0): setup and one milestone, each checked from a fresh clone. The behaviour tests still use the template's files, not a plugin.
 - **Installing from GitHub, and updating.** Those runs used a local copy.
