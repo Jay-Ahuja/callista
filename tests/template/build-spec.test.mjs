@@ -1172,6 +1172,182 @@ describe("scripts/build-spec.mjs", { concurrency: true }, () => {
     assert.match(args[args.indexOf("--append-system-prompt") + 1], /\.claude\/[\s\S]*ends the run/);
   });
 
+  // --- warnings: done, but someone should look ---
+  test("warns when a check failed and then passed though nothing had changed", async (t) => {
+    // The first run is the one before the run starts, the second one checks try 1.
+    const flaky =
+      "echo x >> test-results/n\n[ $(wc -l < test-results/n) -ne 2 ] || { echo flaky; exit 1; }\n";
+    const nothing = { run: "true", reviewer: null };
+    for (const [tries, warnings] of [
+      [
+        [{}, nothing],
+        [/^Test \(browser\/e2e\) failed in try 1 and passed in try 2, though nothing had changed\./],
+      ],
+      // Still told when a later try finishes the milestone.
+      [[{}, { ...nothing, report: { status: "not done", summary: "Hm." } }, {}], [/failed in try 1 and/]],
+      [[{}, {}], []],
+      // What the first try left in the way is gone, so something did change.
+      [[{ run: `echo 1 > m1.txt && ${COMMIT} && echo x > stray` }, { run: "rm stray" }], []],
+    ]) {
+      const { run, state } = setup(t, { files: { "checks/e2e.sh": flaky } });
+      const r = await run([SPEC], { plan: { 1: tries } });
+      assert.equal(r.status, 0, r.stdout + r.stderr);
+      const [m] = state().milestones;
+      assert.equal(m.tries, tries.length);
+      assert.equal(m.warnings.length, warnings.length, m.warnings.join("\n"));
+      warnings.forEach((w, i) => assert.match(m.warnings[i], w));
+      if (warnings.length)
+        assert.match(r.stdout, /✓ 1  Search\n      ! Test \(browser\/e2e\) failed in try 1/);
+    }
+  });
+
+  const heredoc = (f, text) => `mkdir -p ${path.dirname(f)} && cat > ${f} <<'END'\n${text}\nEND\n`;
+  const js = (...lines) => ['import { test, it } from "vitest";', ...lines].join("\n");
+  test("warns about tests that are gone, and not about ones that moved", async (t) => {
+    const { run, state } = setup(t, {
+      files: {
+        "tests/app.test.ts": js(
+          'test("adds a book", () => {});',
+          "test('lists books', () => {});",
+          "test(`shows \${n}`, () => {});",
+          "it.each([1, 2])('rates %i', () => {});",
+          'test("twice", () => {});',
+          'test("twice", () => {});',
+          'test("goes for good", { timeout: 1 }, () => {});',
+          'expect(/x/.test("not a name")).toBe(true);',
+        ),
+        "src/old.test.ts": js('test("imports a list", () => {});'),
+        "tests/test_sync.py":
+          "class TestSync:\n    async def test_syncs(self):\n        pass\n\n\ndef test_stays():\n    pass\n",
+        "sync/sync_test.go": "func TestPull(t *testing.T) {}\nfunc TestPush(t *testing.T) {}\n",
+        "tests/check.rs": "#[test]\nfn checks() {}\n",
+        "tests/helper.ts": "export const a = 1;\nexport const b = 2;\n",
+        "src/app.ts": 'button("removed", 1);\n',
+      },
+    });
+    const change = [
+      heredoc(
+        "tests/app.test.ts",
+        js(
+          '// test("adds a book", () => {});',
+          "test(`shows \${n}`, () => {});",
+          "it.each([1, 2])('rates %i', () => {});",
+          'test("twice", () => {});',
+          'test("something new", () => {});',
+          'test("something else", () => {});',
+        ),
+      ),
+      heredoc("tests/lists.test.ts", js('test("lists books", () => {});')),
+      heredoc("tests/test_sync.py", "def test_stays():\n    pass"),
+      heredoc("sync/sync_test.go", "func TestPush(t *testing.T) {}"),
+      `echo > src/app.ts && git rm -q src/old.test.ts tests/check.rs && mkdir tests/lib && git mv tests/helper.ts tests/lib/ && ${COMMIT}`,
+    ].join("");
+    const r = await run([SPEC], { plan: { 1: { run: change } } });
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    const [first, second] = state().milestones;
+    assert.equal(first.warnings.length, 2, first.warnings.join("\n"));
+    const [names, files] = first.warnings;
+    assert.match(names, /^Tests that are gone, or have another name: /);
+    assert.deepEqual([...names.matchAll(/"([^"]+)"/g)].map(([, name]) => name).sort(), [
+      "TestPull",
+      "adds a book",
+      "goes for good",
+      "imports a list",
+      "test_syncs",
+      "twice",
+    ]);
+    assert.equal(files, "Test files that are gone: tests/check.rs.");
+    assert.deepEqual(second.warnings, []);
+  });
+
+  test("warns about tests that are skipped now, or that keep others from running", async (t) => {
+    const { run, state } = setup(t, {
+      files: {
+        "tests/app.test.ts": js(
+          'test.skip("was skipped before", () => {});',
+          'test("adds", () => {});',
+          'test("lists", () => {});',
+          'test("finds", () => {});',
+        ),
+        "tests/test_sync.py": "def test_syncs():\n    pass\n",
+      },
+    });
+    const change =
+      heredoc(
+        "tests/app.test.ts",
+        js(
+          'test.skip("adds", () => {});',
+          'test("lists", { skip: true }, () => {});',
+          '  test.only("finds", () => {});',
+          'test("pages", () => db.find({ skip: 10, only: false }));',
+          "outfit(1);",
+        ),
+      ) +
+      heredoc(
+        "tests/more.test.ts",
+        js('test.skip("was skipped before", () => {});', 'xit("later", () => {});'),
+      ) +
+      heredoc("tests/test_sync.py", '@pytest.mark.skip(reason="slow")\ndef test_syncs():\n    pass') +
+      heredoc("docs/tests.md", 'Use `test.skip("x")`.') +
+      COMMIT;
+    const r = await run([SPEC], { plan: { 1: { run: change } } });
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    const [{ warnings }] = state().milestones;
+    assert.equal(warnings.length, 1, warnings.join("\n"));
+    assert.equal(
+      warnings[0],
+      `Tests that are skipped now, or keep others from running: ${[
+        'tests/app.test.ts: test.skip("adds", () => {});',
+        'tests/app.test.ts: test("lists", { skip: true }, () => {});',
+        'tests/app.test.ts: test.only("finds", () => {});',
+        'tests/more.test.ts: xit("later", () => {});',
+        'tests/test_sync.py: @pytest.mark.skip(reason="slow")',
+      ].join(", ")}.`,
+    );
+  });
+
+  test("warns when the settings of the checks changed", async (t) => {
+    const { run, state } = setup(t, {
+      files: {
+        "vitest.config.ts": "export default {};\n",
+        "package.json": '{ "scripts": { "dev": "x" }, "jest": { "bail": 1 } }',
+        "packages/a/package.json": '{ "type": "module" }',
+      },
+    });
+    const change = [
+      "echo 'export default { exclude: [1] };' > vitest.config.ts",
+      "echo '{}' > tsconfig.test.json",
+      `echo '{ "scripts": {}, "jest": { "bail": 2 }, "dependencies": { "a": "1" } }' > package.json`,
+      `echo '{ "type": "module", "devDependencies": { "a": "1" } }' > packages/a/package.json`,
+      'mkdir packages/b && echo \'{ "type": "module" }\' > packages/b/package.json',
+      "echo x > README.md && echo x > .gitattributes",
+      COMMIT,
+    ].join(" && ");
+    const r = await run([SPEC], { plan: { 1: { run: change } } });
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    assert.deepEqual(state().milestones[0].warnings, [
+      'Settings that the checks may use have changed: tsconfig.test.json, vitest.config.ts, "jest" in package.json.',
+    ]);
+  });
+
+  test("a warning names ten things at most, and nothing in it can change the terminal", async (t) => {
+    const names = Array.from({ length: 12 }, (_, i) => `t${i}\u001b[2J`);
+    const { run, state } = setup(t, {
+      files: { "tests/app.test.ts": js(...names.map((n) => `test("${n}", () => {});`)) },
+    });
+    const r = await run([SPEC], { plan: { 1: { run: `echo > tests/app.test.ts && ${COMMIT}` } } });
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    assert.match(state().milestones[0].warnings[0], /"t0", "t1", [\s\S]*"t9" and 2 more\.$/);
+  });
+
+  test("a milestone that failed has its warnings too", async (t) => {
+    const { run } = setup(t, { files: { "tests/app.test.ts": js('test("adds", () => {});') } });
+    const plan = { 1: { run: `git rm -q tests/app.test.ts && ${COMMIT}`, reviewer: null } };
+    const r = await run([SPEC, "--repairs", "0"], { plan });
+    assert.equal(r.status, 1);
+    assert.match(r.stdout, /✗ 1  Search\n      ! Tests that are gone, or have another name: "adds"\./);
+  });
+
   // --- sessions that hang, and stopping ---
   /** True once this process has ended, or false after 20 seconds. */
   const gone = (pid) =>

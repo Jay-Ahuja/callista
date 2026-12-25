@@ -453,8 +453,76 @@ function checksChanged(from, changed) {
 
 /** The names of the tests in a file, for JavaScript, Python and Go. */
 const TITLE =
-  /(?:(?<!\w)(?:test|it)(?:\.(?!describe\b|step\b)\w+)*|[)`])\s*\(\s*(["'`])((?:\\.|(?!\1)[^\\])*)\1\s*,|^[ \t]*(?:async +)?def +(test\w*)|^func +(Test\w+)/gm;
-const titles = (text) => [...text.matchAll(TITLE)].map(([, , js, python, go]) => js ?? python ?? go);
+  /(?:(?<!\w)(?:test|it)(?:\.(?!describe\b|step\b)\w+)*|[)`])\s*\(\s*(["'`])((?:\\.|(?!\1)[^\\\n])*)\1\s*,|^[ \t]*(?:async +)?def +(test\w*)|^func +(Test\w+)/gm;
+const titles = (text) =>
+  [...uncommented(text).matchAll(TITLE)].map(([, , js, python, go]) => js ?? python ?? go);
+/** Without the comments that start a line, so a test that's commented out is gone. */
+const uncommented = (text) => text.replace(/^[ \t]*(\/\*[\s\S]*?\*\/|(\/\/|#(?!\[)).*$)/gm, "");
+
+// --- warnings: these don't keep a milestone from being done, but someone should look ---
+const SKIPS =
+  /(?<!\w)(?:(?:test|it|describe|suite|context)(?:\.\w+)*\.(?:skip|todo|only|fixme|skipIf|runIf|fails?)\b|(?:xit|xtest|xdescribe|fit|fdescribe)\s*\(|t\.(?:skip|todo|Skip\w*)\()|\b(?:skip|todo|only)\s*:\s*(?:true|!|["'`]|process\b)|@(?:\w+\.)*(?:skip\w*|xfail|Disabled|Ignore)\b|\b(?:pytest\.skip|self\.skipTest)\(|#\[ignore/;
+/** What's in a list and not in the other one, or fewer times there. */
+function missing(list, other, key = (x) => x) {
+  const left = [...other];
+  return list.filter((x) => {
+    const i = left.indexOf(key(x));
+    if (i >= 0) left.splice(i, 1);
+    return i < 0;
+  });
+}
+const short = (text) => quote(text.replace(/\s+/g, " ")).slice(0, 100);
+
+function warnings({ from, to }) {
+  const changed = files("diff", "--name-only", "--no-renames", from, to);
+  const tests = changed.filter((f) => TESTS.test(f));
+  const names = (commit) => tests.flatMap((f) => titles(fileAt(commit, f)));
+  const skips = (commit) =>
+    tests.flatMap((f) =>
+      uncommented(fileAt(commit, f))
+        .split("\n")
+        .filter((line) => SKIPS.test(line))
+        .map((line) => ({ f, line: line.trim() })),
+    );
+  const skipped = missing(
+    skips(to),
+    skips(from).map((s) => s.line),
+    (s) => s.line,
+  );
+  // Files in languages whose tests we can't name.
+  const gone = files("diff", "--name-only", "--find-renames", "--diff-filter=D", from, to).filter(
+    (f) => TESTS.test(f) && !titles(fileAt(from, f)).length,
+  );
+  const settings = [
+    ...changed.filter((f) => SETTINGS.test(f)),
+    ...changed
+      .filter((f) => path.posix.basename(f) === "package.json" && !TESTS.test(f))
+      .flatMap((f) => otherKeys(fileAt(from, f), fileAt(to, f)).map((key) => `"${key}" in ${f}`)),
+  ];
+  return [
+    [
+      "Tests that are gone, or have another name",
+      missing(names(from), names(to)).map((n) => `"${short(n)}"`),
+    ],
+    ["Test files that are gone", gone],
+    [
+      "Tests that are skipped now, or keep others from running",
+      skipped.map((s) => `${s.f}: ${short(s.line)}`),
+    ],
+    ["Settings that the checks may use have changed", settings],
+  ].flatMap(([what, list]) => (list.length ? `${what}: ${some(list)}.` : []));
+}
+/** What changed in a package.json, besides scripts and packages: tools keep their settings there too. */
+function otherKeys(before, after) {
+  try {
+    const [was, is] = [before, after].map((text) => JSON.parse(text));
+    return [...new Set([...Object.keys(was), ...Object.keys(is)])].filter(
+      (key) => !/^scripts$|dependencies$/i.test(key) && JSON.stringify(was[key]) !== JSON.stringify(is[key]),
+    );
+  } catch {
+    return []; // it's new, gone or broken, and the checks tell more about that
+  }
+}
 
 // --- the run ---
 /** Someone may switch branches during a run. Then nothing here may be checked, committed or put back. */
@@ -634,8 +702,9 @@ for (const m of state.milestones) {
   m.from = git("rev-parse", "HEAD");
   const others = branches(); // before the first try: a repair may not take a branch that has moved for how it was
   let reviewed = false; // whether a reviewer saw the work as it is now
+  m.warnings = [];
   do {
-    const before = { head: git("rev-parse", "HEAD"), clean: !uncommitted() };
+    const before = { head: git("rev-parse", "HEAD"), clean: !uncommitted(), checks: m.checks ?? [] };
     Object.assign(m, { status: "building", tries: m.tries + 1 });
     save();
     const wrong = m.problems?.map((p) => p.split("\n")[0].replace(/\. All of its output: .*/, "")).join("; ");
@@ -660,9 +729,14 @@ for (const m of state.milestones) {
     }
     m.problems = await check(m, record, others, reviewed);
     stayOnBranch(others); // the checks can take long
+    for (const [i, { name, ok }] of m.checks.entries())
+      if (!changed && ok && before.checks[i]?.ok === false)
+        m.warnings.push(
+          `${name} failed in try ${m.tries - 1} and passed in try ${m.tries}, though nothing had changed. It may fail again.`,
+        );
   } while (m.problems.length && m.tries <= repairs);
   const hidden = ignored().filter((f) => !known.has(f));
-  m.warnings = hidden.map((f) => `Git ignores ${f}, so a fresh clone won't have it.`);
+  m.warnings.push(...hidden.map((f) => `Git ignores ${f}, so a fresh clone won't have it.`), ...warnings(m));
   hidden.forEach((f) => known.add(f));
   m.status = m.problems.length ? "failed" : "done";
   save();
