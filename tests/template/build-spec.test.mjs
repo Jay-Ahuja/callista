@@ -172,6 +172,7 @@ function setup(t, { commands = {}, files = {}, ...options } = {}) {
       env: { ...env, PLAN: JSON.stringify(plan), ...more },
       stdio: ["ignore", "pipe", "pipe"],
       timeout: 60_000,
+      killSignal: "SIGKILL", // one that's stuck wouldn't hear another
     });
     const r = { stdout: "", stderr: "" };
     for (const k of ["stdout", "stderr"]) child[k].setEncoding("utf8").on("data", (text) => (r[k] += text));
@@ -613,6 +614,7 @@ describe("scripts/build-spec.mjs", { concurrency: os.availableParallelism() }, (
       [[SPEC, "--from", "3"], /--from 3: this spec has only 2 milestones/],
       [[SPEC, "--hours", "0"], /--hours needs a number above 0/],
       [[SPEC, "--hours", "8h"], /--hours needs a number above 0/],
+      [[SPEC, "--hours=-8"], /--hours needs a number above 0/],
       [[SPEC, "--session-minutes", "-5"], /--session-minutes/],
       [[SPEC, "--session-minutes", ""], /--session-minutes needs a number above 0/],
     ]) {
@@ -753,7 +755,8 @@ describe("scripts/build-spec.mjs", { concurrency: os.availableParallelism() }, (
       );
 
       assert.match(r.stdout, /^Stopped at milestone 1, "Search"\./m);
-      assert.ok(r.stdout.includes(milestones[0].problems[0]));
+      assert.equal(r.stdout.split(milestones[0].problems[0]).length, 2, "it's told once");
+      assert.ok(r.stdout.split(" was at ").length <= 2);
       assert.match(r.stdout, /✗ 1  Search\n  · 2  Mark a book as read/);
       assert.doesNotMatch(r.stdout, /Done:/);
     });
@@ -1567,6 +1570,10 @@ describe("scripts/build-spec.mjs", { concurrency: os.availableParallelism() }, (
     git("commit", "-qm", "oops");
     await refused(/These have to pass first/);
     git("reset", "-q", "--hard", "HEAD~");
+    write(SPEC, spec({ status: "done" }));
+    git("commit", "-qam", "not true");
+    await refused(/its status is "done"/);
+    git("reset", "-q", "--hard", "HEAD~");
     write(SPEC, spec({ status: "building", questions: "- Which colour?" }));
     git("commit", "-qam", "a question");
     await refused(/open questions/);
@@ -1596,8 +1603,10 @@ describe("scripts/build-spec.mjs", { concurrency: os.availableParallelism() }, (
     const { app, git, run, state, write } = project;
     write(".env", "SECRET=1\n");
     const half = `${LEFT} && echo test-results/ > .gitignore`;
+    // It's still at work when the next one starts.
+    const busy = `"$NODE" -e 'setInterval(() => fs.appendFileSync("busy.txt", "x"), 2)' & sleep 0.3`;
     const ended = run([SPEC], {
-      plan: { 1: { run: half, leaves: [leaves[0]], background: true, hangs: true } },
+      plan: { 1: { run: half, leaves: [leaves[0], busy], background: true, hangs: true } },
       NODE,
     });
     await until(() => project.sessions().length);
@@ -1619,7 +1628,25 @@ describe("scripts/build-spec.mjs", { concurrency: os.availableParallelism() }, (
     );
     assert.equal(git("ls-tree", FAILED, ".env"), "", "yours, and still here");
     assert.equal(fs.readFileSync(path.join(app, ".env"), "utf8"), "SECRET=1\n");
-    assert.ok(!fs.existsSync(path.join(app, "half.txt")));
+    for (const f of ["half.txt", "busy.txt"]) assert.ok(!fs.existsSync(path.join(app, f)), f);
+  });
+
+  test("a run that was cut off at the very end only has to say that it's done", async (t) => {
+    for (const status of ["building", "done"]) {
+      const { git, run, runFiles, state } = setup(t);
+      assert.equal((await run()).status, 0);
+      if (status === "building") git("reset", "-q", "--hard", "HEAD~"); // before it could commit that
+      fs.writeFileSync(
+        path.join(runFiles, "state.json"),
+        JSON.stringify({ ...state(), stopped: "it was cut off" }),
+      );
+      const r = await run();
+      assert.equal(r.status, 0, r.stdout + r.stderr);
+      assert.match(r.stdout, /^Done: all 2 milestones/m);
+      assert.equal(r.sessions.length, 2);
+      assert.equal(state().stopped, null);
+      assert.match(git("show", `HEAD:${SPEC}`), /^Status: done/m);
+    }
   });
 
   test("your answer isn't put aside with the work of a run that was cut off, when a start was refused in between", async (t) => {
@@ -1825,7 +1852,7 @@ describe("scripts/build-spec.mjs", { concurrency: os.availableParallelism() }, (
     assert.equal(r.status, 0, r.stdout + r.stderr);
     const [first, second] = r.sessions;
     assert.equal(r.sessions.length, 3);
-    assert.ok(second.at - first.at >= 2000, `it went on after ${second.at - first.at} ms`);
+    assert.ok(second.at - first.at >= 2600, `it went on after ${second.at - first.at} ms`);
     assert.match(
       second.prompt,
       new RegExp(
@@ -1848,12 +1875,14 @@ describe("scripts/build-spec.mjs", { concurrency: os.availableParallelism() }, (
 
   test("a limit during a repair doesn't lose what had to be repaired, nor the repair", async (t) => {
     const { run, state } = setup(t);
-    const limited = { fails: LIMIT, resetsIn: 0 };
+    const limited = { fails: LIMIT, resetsIn: -100 };
     const plan = {
       1: [{ run: `touch broken-all && ${COMMIT}` }, limited, limited, { run: `rm broken-all && ${COMMIT}` }],
     };
     const r = await run([SPEC, "--repairs", "1"], { plan });
     assert.equal(r.status, 0, r.stdout + r.stderr);
+    const wait = r.sessions[2].at - r.sessions[1].at;
+    assert.ok(wait >= 600, `a minute at least, or it would start one after the other: ${wait} ms`);
     const last = r.sessions[3].prompt;
     assert.match(last, /1 problem in all/);
     assert.equal(last.split("stopped by the usage limit").length, 2, "and says that once");
@@ -1942,12 +1971,15 @@ describe("scripts/build-spec.mjs", { concurrency: os.availableParallelism() }, (
   test("a sign-in that ends during the run stops it with the command to sign in, and uses no repairs", async (t) => {
     const project = setup(t);
     const { git, run } = project;
-    const r = await run([SPEC], { plan: { 2: { run: LEFT, fails: SIGN_IN } } });
+    // The real one writes this about every folder it doesn't know, whatever happens.
+    const stderr = "Ignoring 27 permissions.allow entries from .claude/settings.json";
+    const r = await run([SPEC], { plan: { 2: { run: LEFT, fails: SIGN_IN, stderr } } });
     assert.equal(r.status, 1, r.stdout + r.stderr);
     assert.match(
       r.stdout,
       /^Stopped at milestone 2, "Mark a book as read"\. claude isn't signed in any more\. Run: claude auth login\n    Failed to authenticate\. API Error: 401/m,
     );
+    assert.doesNotMatch(r.stdout, /Ignoring/);
     assert.equal(r.sessions.length, 2);
     assert.deepEqual(statuses(project), ["done", "stopped"]);
     assert.equal(git("show", `${BRANCH}-m2-failed:more.txt`), "more");
@@ -1956,12 +1988,16 @@ describe("scripts/build-spec.mjs", { concurrency: os.availableParallelism() }, (
 
   test("an error that a session got over, or another one that ends it, isn't about the limit or the sign-in", async (t) => {
     const { run, state } = setup(t);
+    // One of a subagent can be the last, when the session itself went well.
+    const subagent = [
+      { type: "assistant", message: { content: [] }, error: "rate_limit", parent_tool_use_id: "a1" },
+    ];
     const odd = [
       { type: "assistant", message: { content: [] }, error: "authentication_failed" },
       { type: "assistant", message: { content: [] } },
     ];
     const fails = ["server_error", 500, "API Error: 500"];
-    const r = await run([SPEC], { plan: { 1: { odd }, 2: [{ odd, fails }, {}] } });
+    const r = await run([SPEC], { plan: { 1: { odd: subagent }, 2: [{ odd, fails }, {}] } });
     assert.equal(r.status, 0, r.stdout + r.stderr);
     assert.match(r.sessions[2].prompt, /without a report\. API Error: 500/);
     assert.deepEqual(
@@ -2854,6 +2890,32 @@ describe("scripts/build-spec.mjs", { concurrency: os.availableParallelism() }, (
       assert.ok(process.kill(pid, 0));
   });
 
+  test("the number of a process group that's gone may become someone else's", async (t) => {
+    const { bin, env, run } = setup(t);
+    const mine = spawn("sleep", ["60"], { detached: true });
+    t.after(() => mine.kill());
+    // After the second session, ps says that this one is in the group that the first session had.
+    const first = `sed -n '1s/.*"pid":\\([0-9]*\\).*/\\1/p' "${env.SEEN}"`;
+    const reuse = `awk -v g="$(${first})" '$1 == ${mine.pid} { $3 = g } { print }'`;
+    fs.writeFileSync(
+      path.join(bin, "ps"),
+      `#!/bin/sh\nif [ "$(sed -n 2p "${env.SEEN}" 2>/dev/null)" ]; then /bin/ps "$@" | ${reuse}; else /bin/ps "$@"; fi\n`,
+      { mode: 0o755 },
+    );
+    const r = await run();
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    assert.equal(mine.signalCode, null);
+    assert.ok(process.kill(mine.pid, 0));
+  });
+
+  test("a process that can't be ended doesn't hold up the run for good", async (t) => {
+    const { bin, run, runFiles } = setup(t);
+    const stuck = `99999999 1 99999999 U node BUILD_SPEC_RUN=${path.dirname(runFiles)}`;
+    fs.writeFileSync(path.join(bin, "ps"), `#!/bin/sh\necho "${stuck}"\n/bin/ps "$@"\n`, { mode: 0o755 });
+    const r = await run();
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+  });
+
   test("a session over its time limit is stopped with everything it started, and a repair goes on from its work", async (t) => {
     const { app, git, run, state } = setup(t);
     const plan = {
@@ -2968,7 +3030,7 @@ describe("scripts/build-spec.mjs", { concurrency: os.availableParallelism() }, (
 
   test("Git gets to finish what it's doing when a session is stopped, so its work can be kept", async (t) => {
     const { app, git, run, sessions } = setup(t);
-    const busy = `"$NODE" -e 'process.on("SIGTERM", () => { fs.rmSync(".git/index.lock"); process.exit(); }); fs.writeFileSync(".git/index.lock", ""); setTimeout(() => {}, 60000)' & while [ ! -e .git/index.lock ]; do sleep 0.05; done`;
+    const busy = `"$NODE" -e 'let asked = 0; process.on("SIGTERM", () => { if (asked++) process.exit(); setTimeout(() => { fs.rmSync(".git/index.lock"); process.exit(); }, 300); }); fs.writeFileSync(".git/index.lock", ""); setTimeout(() => {}, 60000)' & while [ ! -e .git/index.lock ]; do sleep 0.05; done`;
     const plan = { 1: { run: LEFT, leaves: [busy], hangs: true } };
     const ended = run([SPEC], { plan, NODE, BUILD_SPEC_MINUTE_MS: "24000" });
     await until(() => sessions().length);
@@ -2977,6 +3039,20 @@ describe("scripts/build-spec.mjs", { concurrency: os.availableParallelism() }, (
     assert.doesNotMatch(r.stdout, /couldn't be saved/);
     assert.equal(git("show", `${FAILED}:more.txt`), "more");
     assert.ok(!fs.existsSync(path.join(app, ".git/index.lock")));
+  });
+
+  test("stopping takes no longer than what's running needs", async (t) => {
+    const { run, sessions } = setup(t);
+    // It would get 10 seconds here to end by itself, and then 10 more.
+    const ended = run([SPEC], {
+      plan: { 1: { hangs: true, background: true } },
+      BUILD_SPEC_MINUTE_MS: "120000",
+    });
+    await until(() => sessions().length);
+    const since = Date.now();
+    ended.child.kill("SIGINT");
+    await ended;
+    assert.ok(Date.now() - since < 9000, `${Date.now() - since} ms`);
   });
 
   test("stops the session even where there's no ps", async (t) => {

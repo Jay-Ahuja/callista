@@ -478,8 +478,7 @@ async function session(m, at) {
   const record = readRecord(log);
   // What it reported doesn't count when it went on after that.
   if (late && !record.over) Object.assign(record, { late, report: undefined });
-  if (!record.report)
-    record.error = quote([record.error, fs.readFileSync(err, "utf8")].filter(Boolean).join("\n"));
+  if (!record.report) record.error = quote(record.error || fs.readFileSync(err, "utf8"));
   return record;
 }
 
