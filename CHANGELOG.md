@@ -10,6 +10,8 @@ Each entry says what changed and the real problem that prompted it. Apps record 
 
 ## [Unreleased]
 
+## [4.0.0] - 2026-12-24
+
 ### Codex and Antigravity support (breaking: v4)
 
 An audit asked how well the template works outside Claude Code. In Codex it did nothing: Codex loaded none of the rules, skills or hooks, because they were all in files only Claude Code reads.
