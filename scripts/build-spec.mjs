@@ -388,7 +388,8 @@ function readRecord(log) {
       [record.report, record.error] = [e.structured_output, e.result];
       for (const d of e.permission_denials ?? []) denied.set(d.tool_use_id, d);
     }
-    if (e.type === "user" && Array.isArray(e.message?.content))
+    if (e.type === "user")
+      // Plain text has only letters here, without an error.
       for (const c of e.message.content)
         if (c.is_error && typeof c.content === "string") errors.set(c.tool_use_id, c.content);
     if (e.type !== "system") continue;
@@ -419,22 +420,26 @@ function pieces(command) {
 function refusal({ tool_name: tool, tool_input: input }, reason, error) {
   const command = input.command ?? `${tool} ${input.file_path ?? input.url ?? input.query ?? ""}`.trim();
   const no = (why) => ({ command, lines: [], why });
-  if (!reason) return no(error ?? "a hook or a rule forbids it");
+  if (!reason) return no(`No line allows this: ${error ?? "a hook or a rule forbids it"}`);
+  const unsure = no(`No line is sure to allow this: ${reason}`); // it can't be checked, or isn't a matter of permission
   if (tool === "Bash") {
     if (reason.includes("requested permissions to use Bash"))
-      return no("the project's settings or a hook want to ask you first");
+      return no("No line allows this: the project's settings or a hook want to ask you first");
     const [, parts] =
       /^This Bash command contains multiple operations\. .*? approval: ([^]*)/.exec(reason) ?? [];
-    if (!parts && !reason.startsWith("This command requires approval")) return no(reason); // it can't be checked
+    if (!parts && !reason.startsWith("This command requires approval")) return unsure;
     const refused = parts ? pieces(command).filter((piece) => parts.includes(piece)) : [];
     // A loop only makes sense as a whole.
     const loop = refused.some((p) => /^(for|while|until|if|case|do|then|else|elif|done|fi|esac)\b/.test(p));
-    return { command, lines: (refused.length && !loop ? refused : [command]).map((c) => `Bash(${c})`) };
+    const lines = (refused.length && !loop ? refused : [command]).map((c) => `Bash(${c})`);
+    if (lines.some((line) => line.length > 200))
+      return no("It's a whole script, so a line for exactly this would never be of use again");
+    return { command, lines };
   }
   if (input.file_path)
     return reason.includes("outside allowed working directories")
       ? { command, lines: [`${tool === "Read" ? "Read" : "Edit"}(/${input.file_path})`] }
-      : no(reason);
+      : unsure;
   return {
     command,
     lines: [URL.canParse(input.url) ? `${tool}(domain:${new URL(input.url).hostname})` : tool],
@@ -677,7 +682,10 @@ function without(other, list, key = (x) => x) {
     return i < 0;
   });
 }
-const short = (text) => quote(text.replace(/\s+/g, " ").slice(0, 100));
+const short = (text) => {
+  const line = text.replace(/\s+/g, " ").trim();
+  return quote(line.length > 100 ? `${line.slice(0, 100)}…` : line);
+};
 
 function warnings({ from, to }) {
   const changed = files("diff", "--name-only", "--no-renames", from, to);
@@ -855,9 +863,9 @@ function summary() {
         [
           `\nRefused in milestone ${number}. To allow one, add its line to "allow" in .claude/settings.json:`,
           ...refused.flatMap(({ command, lines, why }) => [
-            `  ${quote(command)}`,
+            `  ${short(command)}`,
             ...lines.map((line) => `      ${quote(JSON.stringify(line))}`),
-            ...(lines.length ? [] : [`      No line allows this: ${quote(why, "      ")}`]),
+            ...(lines.length ? [] : [`      ${quote(why, "      ")}`]),
           ]),
         ].join("\n"),
       );
@@ -1028,7 +1036,8 @@ for (const m of state.milestones) {
         );
   } while (m.problems.length && m.tries <= repairs);
   const hidden = ignored().filter((f) => !known.has(f));
-  m.warnings.push(...hidden.map((f) => `Git ignores ${f}, so a fresh clone won't have it.`), ...warnings(m));
+  const missing = hidden.filter((f) => !/(^|\/)node_modules\/$/.test(f)); // an install makes those again
+  m.warnings.push(...missing.map((f) => `Git ignores ${f}, so a fresh clone won't have it.`), ...warnings(m));
   m.status = asks ? "needs you" : m.problems.length ? "failed" : "done";
   save();
   if (m.problems.length)

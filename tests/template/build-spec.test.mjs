@@ -52,6 +52,7 @@ for (const [i, { tool = "Bash", input, why, error }] of (plan.refused ?? []).ent
   if (why) emit({ type: "system", subtype: "permission_denied", tool_name: tool, tool_use_id: "t" + i, message });
   if (why || error) emit({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: "t" + i, is_error: true, content: why ? message : error }] } });
 }
+emit({ type: "user", message: { content: "plain text" } });
 if (plan.stderr) console.error(plan.stderr);
 // Each command gets a process group of its own, like in the real one.
 const server = plan.background ? spawn("sleep", ["60"], { detached: true, stdio: "ignore" }).pid : null;
@@ -785,6 +786,35 @@ describe("scripts/build-spec.mjs", { concurrency: true }, () => {
     );
   });
 
+  test("doesn't warn about node_modules, which every clone makes itself", async (t) => {
+    const { run, state } = setup(t, {
+      files: { ".gitignore": "test-results/\nnode_modules/\nmy_node_modules/\n" },
+    });
+    const folders = ["node_modules", "web/node_modules", "my_node_modules"];
+    const plan = {
+      1: {
+        run: `mkdir -p ${folders.join(" ")} && for d in ${folders.join(" ")}; do echo 1 > $d/x; done && echo 1 > web/a && ${COMMIT}`,
+      },
+    };
+    const r = await run([SPEC], { plan });
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    assert.deepEqual(state().milestones[0].warnings, [
+      "Git ignores my_node_modules/, so a fresh clone won't have it.",
+    ]);
+  });
+
+  test("node_modules from an earlier milestone never goes to a side branch", async (t) => {
+    const { app, git, run } = setup(t, { files: { ".gitignore": "test-results/\nnode_modules/\n" } });
+    const plan = {
+      1: { run: `mkdir node_modules && echo 1 > node_modules/x && echo 1 > a && ${COMMIT}` },
+      2: { run: "echo test-results/ > .gitignore && echo 2 > b", reviewer: null },
+    };
+    const r = await run([SPEC, "--repairs", "0"], { plan });
+    assert.equal(r.status, 1, r.stdout + r.stderr);
+    assert.equal(git("ls-tree", "-r", "--name-only", `${BRANCH}-m2-failed`, "node_modules", "b"), "b");
+    assert.ok(fs.existsSync(path.join(app, "node_modules/x")), "and it's still here");
+  });
+
   test("a branch that can't be made isn't a run that stopped", async (t) => {
     const { git, run, runFiles } = setup(t);
     git("branch", "build-spec"); // Git can't have build-spec/01-reading-list next to it
@@ -1512,6 +1542,17 @@ describe("scripts/build-spec.mjs", { concurrency: true }, () => {
     assert.match(r.stdout, /\n  - Milestone 1: Which colour\n\n/);
   });
 
+  test("a log that a session started itself counts from its first row", async (t) => {
+    const { run, state } = setup(t, {
+      files: { [SPEC]: spec().replace(/## Decision log[\s\S]*?(?=## Open)/, "") },
+    });
+    const log =
+      "\n## Decision log\n\n| # | Question | Decision | Decided by |\n| - | - | - | - |\n| 1 | Which order? | As added. | agent (unattended) |";
+    const r = await run([SPEC], { plan: { 1: { run: `cat >> ${SPEC} <<'END'\n${log}\nEND\n${COMMIT}` } } });
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    assert.deepEqual(state().milestones[0].decisions, [{ question: "Which order?", decision: "As added." }]);
+  });
+
   test("a run that stopped has its decisions first too, also those of the milestone that isn't done", async (t) => {
     const { run } = setup(t);
     const one = `${decide("| 2 | An empty list? | Says so.\u001b[2J | agent (unattended) |")} && ${COMMIT}`;
@@ -1730,6 +1771,7 @@ describe("scripts/build-spec.mjs", { concurrency: true }, () => {
       ],
       [bash("cat .env", null, 'PreToolUse:Bash hook error: git-guard: "cat .env" prints a .env file.'), []],
       [bash("curl x", null, null), []],
+      [bash("wget x", null, [{ type: "text", text: "no" }]), []],
       [
         {
           tool: "Read",
@@ -1793,28 +1835,50 @@ describe("scripts/build-spec.mjs", { concurrency: true }, () => {
     assert.ok(list.includes('\n  npm audit --json\n      "Bash(npm audit --json)"\n'), list);
     assert.ok(list.includes(JSON.stringify("Bash(npm run \"a|b\" -- 'c;d')")), "ready to paste in JSON");
     assert.ok(list.includes(JSON.stringify("Bash(npm run a \\\n  --b)")));
-    const no = (command, why) =>
-      assert.ok(list.includes(`\n  ${command}\n      No line allows this: ${why}`), `${command}\n${list}`);
-    no("(cd web && npm run x)", "A group of commands in parentheses");
+    const no = (command, why, line = "No line allows this") =>
+      assert.ok(list.includes(`\n  ${command}\n      ${line}: ${why}`), `${command}\n${list}`);
+    no("(cd web && npm run x)", "A group of commands in parentheses", "No line is sure to allow this");
     no("git push origin main", "the project's settings or a hook want to ask you first");
     no("cat .env", 'PreToolUse:Bash hook error: git-guard: "cat .env" prints');
-    no("curl x", "a hook or a rule forbids it");
+    for (const command of ["curl x", "wget x"]) no(command, "a hook or a rule forbids it");
     assert.ok(list.includes('\n  Read /etc/hosts\n      "Read(//etc/hosts)"'), list);
     assert.ok(list.includes("\n  WebFetch https://example.com/x\n"), list);
     assert.ok(list.includes("\n  WebSearch zod\n"), list);
   });
 
+  test("a refused script is one line in the summary, and whole in the run's own file", async (t) => {
+    const { run, state } = setup(t);
+    const command = `cat >> a.mjs <<'EOF'\n${"const a = 1;\n".repeat(20)}EOF\nnpm test`;
+    const why = "A quote after an opening brace in this command can't be checked before it runs"; // seen too
+    const r = await run([SPEC], { plan: { 1: { refused: [{ input: { command }, why }] } } });
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    assert.match(
+      r.stdout,
+      /\n  cat >> a\.mjs <<'EOF' const a = 1; [^\n]{50,70}…\n      No line is sure to allow this: A quote/,
+    );
+    assert.equal(state().milestones[0].refused[0].command, command);
+  });
+
+  test("a line that would never match again isn't suggested", async (t) => {
+    const { run } = setup(t);
+    const why = "This command requires approval";
+    const refused = [180, 200].map((n) => ({ input: { command: `node -e "${"x".repeat(n)}"` }, why }));
+    const r = await run([SPEC], { plan: { 1: { refused } } });
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    assert.match(r.stdout, /\n {6}"Bash\(node -e \\"x{180}\\"\)"\n[^\n]*…\n {6}It's a whole script, so/);
+  });
+
   test("a run that stopped lists what was refused too, and nothing in it can change the terminal", async (t) => {
     const { run } = setup(t);
-    const command = `npm run \u001b[2J${"x".repeat(9000)}`;
+    const command = "npm run \u001b[2J\u009b2Jx";
     const plan = {
       1: { reviewer: null, refused: [{ input: { command }, why: "This command requires approval" }] },
     };
     const r = await run([SPEC, "--repairs", "0"], { plan });
     assert.equal(r.status, 1);
     assert.match(r.stdout, /✗ 1  Search[\s\S]*Refused in milestone 1\./);
-    assert.ok(!r.stdout.includes("\u001b"));
-    assert.ok(r.stdout.length < 13_000, "a long one is cut");
+    assert.doesNotMatch(r.stdout, /[\u001b\u009b]/);
+    assert.match(r.stdout, /\n {6}"Bash\(npm run \\u001b\[2Jx\)"\n/);
   });
 
   // --- warnings: done, but someone should look ---
