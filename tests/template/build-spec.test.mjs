@@ -276,6 +276,11 @@ describe("scripts/build-spec.mjs", { concurrency: true }, () => {
       { rows: "| 1 | Search | | | |\n| 3 | Read | | | |" },
       /01-reading-list\.md:12 [\s\S]*\| 3 \| Read/,
     ],
+    [
+      "a row that isn't written like the others",
+      { rows: "| 1 | Search | | | |\n2 | Read | | | |" },
+      /01-reading-list\.md:12 [\s\S]*2 \| Read/,
+    ],
     ["a row without a step", { rows: "| 1 | | | | |" }, /01-reading-list\.md:11 /],
     [
       "a command that's still TODO",
@@ -384,6 +389,37 @@ describe("scripts/build-spec.mjs", { concurrency: true }, () => {
       /Not started\. An earlier run of this spec stopped at milestone 1[\s\S]*To start over/,
     );
     assert.equal(project.sessions().length, sessions);
+  });
+
+  test("a run that was cut off isn't taken for one that's finished", async (t) => {
+    const project = setup(t);
+    const ended = project.run([SPEC], { plan: { 1: { hangs: true } } });
+    while (!project.sessions().length) await new Promise((resolve) => setTimeout(resolve, 50));
+    ended.child.kill("SIGKILL");
+    await ended;
+    process.kill(project.sessions()[0].pid, "SIGKILL"); // nobody was left to end it
+    const r = await project.run();
+    assert.equal(r.status, 1);
+    assert.match(
+      r.stderr,
+      /Not started\. An earlier run of this spec stopped at milestone 1: it was cut off/,
+    );
+  });
+
+  test("a spec that already says building, and a session that already says done", async (t) => {
+    const { git, run } = setup(t, { status: "building" });
+    const done = `sed -i.bak 's/^Status: building/Status: done/' ${SPEC} && rm ${SPEC}.bak && git commit -qam "feat: 2"`;
+    const r = await run([SPEC], { plan: { 2: { run: done } } });
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    assert.deepEqual(git("log", "--format=%s", "main..HEAD").split("\n"), ["feat: 2", "feat: milestone 1"]);
+    assert.match(git("show", `HEAD:${SPEC}`), /^Status: done/m);
+  });
+
+  test("a project without an allow list still gets its edits", async (t) => {
+    const { run } = setup(t, { files: { ".claude/settings.json": "{}" } });
+    const r = await run();
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    assert.ok(!r.sessions[0].args.includes("--allowedTools"));
   });
 
   test("explains how it's used when the command is wrong", async (t) => {
@@ -520,6 +556,13 @@ describe("scripts/build-spec.mjs", { concurrency: true }, () => {
     assert.equal(git("symbolic-ref", "--short", "HEAD"), "other");
     assert.equal(git("log", "-1", "--format=%s"), "feat: milestone 1");
     assert.deepEqual(ran(), ["all", "build", "e2e"], "it doesn't check the wrong branch");
+  });
+
+  test("stops when a session left no branch checked out", async (t) => {
+    const plan = { 1: { run: `echo 1 > m1.txt && ${COMMIT} && git switch -q --detach` } };
+    const r = await setup(t).run([SPEC], { plan });
+    assert.equal(r.status, 1);
+    assert.match(r.stdout, /is on no branch now/);
   });
 
   test("a pre-commit check that refuses stops the run, and isn't skipped", async (t) => {

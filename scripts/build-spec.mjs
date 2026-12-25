@@ -93,13 +93,14 @@ function section(markdown, heading) {
 
 /** The rows of the milestones table, or stop: a row that's skipped would be a milestone nobody notices is missing. */
 function milestones(markdown) {
+  let inTable = false; // up to the next empty line, however a row is written
   const [header, , ...rows] = section(markdown, "Milestones")
-    .filter((l) => l.text.startsWith("|"))
+    .filter(({ text }) => (inTable = text !== "" && (inTable || text.startsWith("|"))))
     .map((l) => ({
       ...l,
       cells: l.text
+        .replace(/^\|/, "")
         .split(/(?<!\\)\|/) // a \| is part of the text
-        .slice(1)
         .map((cell) => cell.trim()),
     }));
   const unreadable = ({ line, text }, why) =>
@@ -111,6 +112,7 @@ function milestones(markdown) {
     stop(`${spec} has no milestones in the table under "## Milestones". /interview writes them.`);
   return rows.map((row, i) => {
     const [number, step] = row.cells;
+    if (!row.text.startsWith("|")) unreadable(row, "should start with a |.");
     if (number.replace("‖", "").trim() !== String(i + 1)) unreadable(row, `should be number ${i + 1}.`);
     if (!step) unreadable(row, "has no step.");
     const title = /^\*\*(.+?)\*\*/.exec(step)?.[1] ?? step;
@@ -125,7 +127,10 @@ const openQuestions = (markdown) =>
     .filter((text) => !/^([-*]?|[-*]? *None\.?|Empty when the spec is approved\..*)$/.test(text));
 
 function setStatus(status, message) {
-  fs.writeFileSync(path.join(project, spec), read(spec).replace(/^Status: *\w+/m, `Status: ${status}`));
+  const text = read(spec);
+  const changed = text.replace(/^Status: *\w+/m, `Status: ${status}`);
+  if (changed === text) return; // it says so already
+  fs.writeFileSync(path.join(project, spec), changed);
   git("commit", "--quiet", "-m", message, "--", spec);
 }
 
@@ -332,7 +337,7 @@ function usualModel() {
 if (fs.existsSync(file("state.json"))) {
   const earlier = readJson(file("state.json"));
   const at = earlier.milestones.find((m) => m.status !== "done");
-  if (at || earlier.stopped)
+  if (earlier.stopped)
     stop(
       `An earlier run of this spec stopped${at ? ` at milestone ${at.number}` : ""}: ${earlier.stopped}\nIt can't be continued yet. To start over, delete the branch ${branch} and the folder ${folder}.`,
     );
@@ -353,7 +358,7 @@ if (questions.length)
 const list = milestones(read(spec));
 if (uncommitted()) stop(`There are uncommitted changes. Commit or remove them first:\n${uncommitted()}`);
 const commands = readCommands();
-const allowed = readJson(path.join(project, ".claude/settings.json")).permissions.allow;
+const allowed = readJson(path.join(project, ".claude/settings.json")).permissions?.allow ?? [];
 const model = flags.model ?? usualModel();
 if (git("branch", "--list", branch))
   stop(
@@ -377,7 +382,7 @@ fs.mkdirSync(folder, { recursive: true });
 const holder = fs.existsSync(lock) && Number(fs.readFileSync(lock, "utf8"));
 if (holder && alive(holder)) stop(`Another run is going in this folder (process ${holder}).`);
 fs.writeFileSync(lock, String(process.pid));
-process.on("exit", () => fs.rmSync(lock));
+process.on("exit", () => fs.rmSync(lock, { force: true }));
 
 say("checking that everything passes before the run");
 const before = failures(await runChecks("start"));
@@ -394,7 +399,7 @@ state = {
   from,
   agent: AGENT,
   model: null,
-  stopped: null,
+  stopped: "it was cut off", // what's true if nothing gets to write the real reason
   milestones: list.map((m) => ({ ...m, status: "waiting", tries: 0 })),
 };
 save();
@@ -407,9 +412,11 @@ for (const m of state.milestones) {
   say(`${at} building "${m.title}" (try ${m.tries})`);
   const record = await session(m, at);
   state.model = record.model ?? state.model;
-  const now = git("rev-parse", "--abbrev-ref", "HEAD");
+  const now = git("branch", "--show-current");
   if (now !== branch)
-    stop(`This folder is on "${now}" now, not on ${branch}. Nothing was checked or changed.`);
+    stop(
+      `This folder is on ${now ? `"${now}"` : "no branch"} now, not on ${branch}. Nothing was checked or changed.`,
+    );
   m.to = git("rev-parse", "HEAD");
   say(`${at} the session ended, checking its work`);
   m.problems = await check(m, record);
@@ -422,5 +429,7 @@ for (const m of state.milestones) {
   say(`${at} checks passed${m.number < total ? `, starting milestone ${m.number + 1}` : ""}`);
 }
 setStatus("done", `docs(spec): ${name} is built`);
+state.stopped = null;
+save();
 console.log(`\nDone: all ${total} milestones of ${spec}.\n`);
 summary();
