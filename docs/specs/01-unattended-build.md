@@ -88,27 +88,28 @@ Kept here because docs/GLOSSARY.md is an empty form that ships to every app.
 
 1. **Small and easy to undo** (wording, an empty state, a default): the session picks the simplest option, writes it in the Decision log as `agent (unattended)`, and goes on. The report lists these first.
 2. **Big** (data model, permissions, security, a significant dependency that isn't approved, or anything that contradicts the spec): the session stops and says what it needs to know, with its suggestion. The script saves the work on a side branch, as in flow 3, without trying a repair.
-3. The user answers by changing the spec on the run's branch, commits it, and continues the run. Until milestone 4 is built, they put the answer in the spec on the branch they started from, and start over.
+3. The user answers by changing the spec on the run's branch, commits it, and continues the run.
 
 ### Flow 5: stopping and continuing
 
 1. Ctrl+C, the 8-hour limit, an expired sign-in or a usage limit that resets too late all end the run the same way: the session and everything it started are stopped, unfinished work goes to a side branch, and the report is written.
-2. Running the same command again continues at the first milestone that isn't done. It checks the start conditions again, and the run gets a new 8 hours.
+2. Running the same command again continues at the first milestone that isn't done, with a new session and new repairs. It checks the start conditions again, and the run gets a new 8 hours. The summary prints that command.
+3. When the script itself was cut off (a crash, a power cut), the next start does first what it couldn't: it ends what's still running of the last session, and puts its work on a side branch.
 
 ## Data
 
-Each run keeps its files in the project's git folder (`git rev-parse --git-dir`, then `build-spec/<spec name>/`). Only `lock` is one level up, in `build-spec/`, because two specs can't be built in one folder at the same time either. They are never committed, and no linter, formatter or test tool sees them.
+Each run keeps its files in the project's git folder (`git rev-parse --git-dir`, then `build-spec/<spec name>/`). Only `locks/` is one level up, in `build-spec/`, because two specs can't be built in one folder at the same time either. They are never committed, and no linter, formatter or test tool sees them.
 
-| File                 | What's in it                                                                                       |
-| -------------------- | -------------------------------------------------------------------------------------------------- |
-| `state.json`         | spec path, branch, first commit, agent, model, time used, why it stopped, and a list of milestones |
-| `logs/m2-try1.jsonl` | the full record of one session                                                                     |
-| `screenshots/m2/`    | copies of the milestone's screenshots, because the next milestone may overwrite them               |
-| `left/m2/`           | what Git couldn't keep of a milestone that failed                                                  |
-| `report.html`        | the report                                                                                         |
-| `lock`               | the process that is running now                                                                    |
+| File                 | What's in it                                                                                                                                |
+| -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
+| `state.json`         | spec path, branch, first commit, agent, model, `minutes` used, what Git `ignored` when it started, why it stopped, and a list of milestones |
+| `logs/m2-try1.jsonl` | the full record of one session                                                                                                              |
+| `screenshots/m2/`    | copies of the milestone's screenshots, because the next milestone may overwrite them                                                        |
+| `left/m2/`           | what Git couldn't keep of a milestone that failed. The next one gets a number                                                               |
+| `report.html`        | the report                                                                                                                                  |
+| `locks/`             | an empty file for each run that's going, named after its process                                                                            |
 
-A milestone in `state.json` has: number, title, status (`waiting`, `building`, `done`, `failed`, `needs you`, `stopped`), tries, the commit it started `from` and the one it got `to`, its `side` branch if it failed, check results, `problems` (what keeps it from being done), decisions, refused commands, reviewer findings that were left, and warnings.
+A milestone in `state.json` has: number, title, status (`waiting`, `building`, `done`, `skipped`, `failed`, `needs you`, `stopped`), tries (every session, so no record is overwritten), `repairs` since the last start, `open` for as long as its unfinished work is still on the run's branch, the commit it started `from` and the one it got `to`, its `side` branch if it failed, check results, `problems` (what keeps it from being done), decisions, refused commands, reviewer findings that were left, and warnings.
 
 Deleting the folder forgets the run. The branch and its commits stay.
 
@@ -116,59 +117,63 @@ Deleting the folder forgets the run. The branch and its commits stay.
 
 ## Rules and edge cases
 
-| Situation                                                            | Expected behaviour                                                                                                                                                                                            |
-| -------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| The spec isn't `approved` or `building`, or still has open questions | Refuses to start and points to `/interview`                                                                                                                                                                   |
-| The milestones table can't be read                                   | Refuses to start and names the line                                                                                                                                                                           |
-| There are uncommitted changes                                        | Refuses to start and lists them                                                                                                                                                                               |
-| A command in AGENTS.md is still `TODO`                               | Refuses to start and points to `/bootstrap-project`                                                                                                                                                           |
-| A command says "none" (no browser tests, for example)                | Skips it, and the report says that check doesn't exist here                                                                                                                                                   |
-| A check in AGENTS.md is there twice, or has a second command         | Refuses to start and names it. Notes in brackets may have commands                                                                                                                                            |
-| The checks change files themselves                                   | Refuses to start and lists them                                                                                                                                                                               |
-| Git was told to overlook changes to a file (`assume-unchanged`)      | Refuses to start and lists them: putting the branch back would wipe those changes                                                                                                                             |
-| Checks already fail before the run                                   | Refuses to start and shows the failing output                                                                                                                                                                 |
-| The agent isn't installed or signed in                               | Refuses to start and gives the command that fixes it                                                                                                                                                          |
-| The sign-in expires during the run                                   | Warns before it starts, when the agent says when that is                                                                                                                                                      |
-| Another run is going in this folder                                  | Refuses to start, before it looks at anything else. If that process is gone, takes over                                                                                                                       |
-| The branch exists, but the run's files don't                         | Refuses to start. Never reuses or deletes a branch it doesn't know                                                                                                                                            |
-| Milestones were already built by hand                                | `--from 2` starts at milestone 2. The skill fills this in                                                                                                                                                     |
-| The spec is built, but its milestones have changed since             | Refuses to start, and says how to build more or start over                                                                                                                                                    |
-| The spec is already finished                                         | Says so and links to the report                                                                                                                                                                               |
-| The session says "done", but no reviewer ran                         | Counts as a failed check, and uses a repair                                                                                                                                                                   |
-| A session moved or deleted another branch                            | Counts as a failed check, and says where the branch was. A new branch is named when there are no commits on the run's own. Branches checked out in another worktree don't count: someone may be at work there |
-| A repair changes nothing and the checks now pass                     | Done, with a warning: the failure came and went                                                                                                                                                               |
-| Tests were removed or skipped                                        | Done if everything else holds, with a warning in the report, and the final reviewer is told                                                                                                                   |
-| The settings of a test, lint or build tool changed, or a test helper | Done if everything else holds, with a warning: a milestone may need it, but it can also make a check look at less                                                                                             |
-| The side branch is there already                                     | Never reuses it. The new one gets a number                                                                                                                                                                    |
-| A session took files into Git that you had ignored, such as `.env`   | A warning not to push them. When the branch goes back they stay in the folder, and the script itself never adds them                                                                                          |
-| A session stopped tracking a file, but left it in the folder         | When the branch goes back, that version is moved to the run's folder                                                                                                                                          |
-| The failed work can't be saved                                       | The branch isn't put back, and the summary says why                                                                                                                                                           |
-| New files appear that Git ignores                                    | Done if everything else holds, with a warning: a fresh clone won't have them. Not for `node_modules`, which an install makes again                                                                            |
-| A package that isn't approved shows up in `package.json`             | Stops the run. The work goes to a side branch                                                                                                                                                                 |
-| Permissions, hooks or check commands changed                         | Stops the run. The work goes to a side branch                                                                                                                                                                 |
-| Someone switches branches during the run                             | Stops, and touches nothing                                                                                                                                                                                    |
-| A session changes the spec's status                                  | The script puts it back. Only the script says `done`                                                                                                                                                          |
-| The approved packages can't be read                                  | Refuses to start and names the line                                                                                                                                                                           |
-| A `package.json` isn't valid JSON any more                           | Counts as a failed check: nobody can tell which packages it needs                                                                                                                                             |
-| A session changes the approved packages in the spec                  | Stops the run. The work goes to a side branch                                                                                                                                                                 |
-| A command was refused                                                | The report names it and shows the line that would allow it, or why no line would                                                                                                                              |
-| A check hangs                                                        | Stopped after 30 minutes, and counts as failed                                                                                                                                                                |
-| A session runs longer than 90 minutes                                | Stopped, and counts as a failed try. The repair goes on from the work that's there                                                                                                                            |
-| The usage limit is reached                                           | Waits if the reset falls within the run's time, then goes on with the same milestone. This doesn't use a repair. With no known reset time, it stops                                                           |
-| The final fixes break a check                                        | The branch goes back to before the fixes, and the findings go in the report                                                                                                                                   |
-| Text from an agent contains HTML                                     | Shown as text in the report, never run                                                                                                                                                                        |
+| Situation                                                                                                       | Expected behaviour                                                                                                                                                                                                       |
+| --------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| The spec isn't `approved` or `building`, or still has open questions                                            | Refuses to start and points to `/interview`                                                                                                                                                                              |
+| The milestones table can't be read                                                                              | Refuses to start and names the line                                                                                                                                                                                      |
+| There are uncommitted changes                                                                                   | Refuses to start and lists them                                                                                                                                                                                          |
+| A command in AGENTS.md is still `TODO`                                                                          | Refuses to start and points to `/bootstrap-project`                                                                                                                                                                      |
+| A command says "none" (no browser tests, for example)                                                           | Skips it, and the report says that check doesn't exist here                                                                                                                                                              |
+| A check in AGENTS.md is there twice, or has a second command                                                    | Refuses to start and names it. Notes in brackets may have commands                                                                                                                                                       |
+| The checks change files themselves                                                                              | Refuses to start and lists them                                                                                                                                                                                          |
+| Git was told to overlook changes to a file (`assume-unchanged`)                                                 | Refuses to start and lists them: putting the branch back would wipe those changes                                                                                                                                        |
+| Checks already fail before the run                                                                              | Refuses to start and shows the failing output                                                                                                                                                                            |
+| The agent isn't installed or signed in                                                                          | Refuses to start and gives the command that fixes it. Also when the date on which the sign-in ends has passed, because Claude Code still says it's signed in then                                                        |
+| The sign-in may expire during the run                                                                           | Warns before it starts, when the agent says when that is. The date it gives is the last one possible, so this starts three days before                                                                                   |
+| The sign-in expires during the run                                                                              | Stops, with the command to sign in. This doesn't use a repair                                                                                                                                                            |
+| Another run is going in this folder                                                                             | Refuses to start, before it looks at anything else. If that process is gone, or its number is another program's now, takes over. Of two that start at the same moment, at most one goes on                               |
+| The branch exists, but the run's files don't                                                                    | Refuses to start. Never reuses or deletes a branch it doesn't know                                                                                                                                                       |
+| A run is continued while the folder is on another branch                                                        | Refuses, with the command to go to the run's branch. An answer in the spec on that other branch would be missed                                                                                                          |
+| A run is continued, and a finished milestone has another title in the spec, or its commits aren't on the branch | Refuses, and says which one                                                                                                                                                                                              |
+| Milestones were already built by hand                                                                           | `--from 2` starts at milestone 2. The skill fills this in. The summary says that the ones before weren't checked. It also skips a milestone of a stopped run that the user built, but never builds one again that's done |
+| The spec is built, but its milestones have changed since                                                        | Refuses to start, and says how to build more or start over                                                                                                                                                               |
+| The spec is already finished                                                                                    | Says so and links to the report                                                                                                                                                                                          |
+| The session says "done", but no reviewer ran                                                                    | Counts as a failed check, and uses a repair                                                                                                                                                                              |
+| A session moved or deleted another branch                                                                       | Counts as a failed check, and says where the branch was. A new branch is named when there are no commits on the run's own. Branches checked out in another worktree don't count: someone may be at work there            |
+| A repair changes nothing and the checks now pass                                                                | Done, with a warning: the failure came and went                                                                                                                                                                          |
+| Tests were removed or skipped                                                                                   | Done if everything else holds, with a warning in the report, and the final reviewer is told                                                                                                                              |
+| The settings of a test, lint or build tool changed, or a test helper                                            | Done if everything else holds, with a warning: a milestone may need it, but it can also make a check look at less                                                                                                        |
+| The side branch is there already                                                                                | Never reuses it. The new one gets a number                                                                                                                                                                               |
+| A session took files into Git that you had ignored, such as `.env`                                              | A warning not to push them. When the branch goes back they stay in the folder, and the script itself never adds them                                                                                                     |
+| A session stopped tracking a file, but left it in the folder                                                    | When the branch goes back, that version is moved to the run's folder                                                                                                                                                     |
+| The failed work can't be saved                                                                                  | The branch isn't put back, and the summary says why                                                                                                                                                                      |
+| New files appear that Git ignores                                                                               | Done if everything else holds, with a warning: a fresh clone won't have them. Not for `node_modules`, which an install makes again                                                                                       |
+| A package that isn't approved shows up in `package.json`                                                        | Stops the run. The work goes to a side branch                                                                                                                                                                            |
+| Permissions, hooks or check commands changed                                                                    | Stops the run. The work goes to a side branch                                                                                                                                                                            |
+| Someone switches branches during the run                                                                        | Stops, and touches nothing                                                                                                                                                                                               |
+| A session changes the spec's status                                                                             | The script puts it back. Only the script says `done`                                                                                                                                                                     |
+| The approved packages can't be read                                                                             | Refuses to start and names the line                                                                                                                                                                                      |
+| A `package.json` isn't valid JSON any more                                                                      | Counts as a failed check: nobody can tell which packages it needs                                                                                                                                                        |
+| A session changes the approved packages in the spec                                                             | Stops the run. The work goes to a side branch                                                                                                                                                                            |
+| A command was refused                                                                                           | The report names it and shows the line that would allow it, or why no line would                                                                                                                                         |
+| A session or a check leaves something running                                                                   | Ended before the script goes on, wherever it is: it could hold a port, or be what the browser tests look at. It gets 5 seconds to end by itself, so Git can remove its lock files                                        |
+| A check hangs                                                                                                   | Stopped after 30 minutes, and counts as failed                                                                                                                                                                           |
+| A session runs longer than 90 minutes                                                                           | Stopped, and counts as a failed try. The repair goes on from the work that's there                                                                                                                                       |
+| The usage limit is reached                                                                                      | Waits if the reset falls within the run's time, then goes on with the same milestone, from the work that's there. This doesn't use a repair. With no known reset time, it stops                                          |
+| The final fixes break a check                                                                                   | The branch goes back to before the fixes, and the findings go in the report                                                                                                                                              |
+| Text from an agent contains HTML                                                                                | Shown as text in the report, never run                                                                                                                                                                                   |
 
 ## States and UX
 
 - **Terminal, during a run:** one line for each event, with the time: `02:14  milestone 3 of 6: checks passed, starting milestone 4`. While a session works, it says every 10 minutes which milestone, which try, and for how long. No agent chatter.
-- **Terminal, at the end:** milestones done, decisions made for you, why it stopped, and the link to the report.
+- **Terminal, at the end:** milestones done, decisions made for you, why it stopped, the command to go on, and the link to the report.
 - **Report, in this order:** result in one sentence; decisions it made for you; why it stopped and what it needs; each milestone with its checks, warnings, findings left and screenshots; the model and what it used; the commands to continue, or to look at the branch.
 - The report is one file that works offline, on a phone-sized window, in light and dark, with real headings and alt text.
 - Exit codes: 0 when the whole spec is done, 1 when it stopped, 2 when the command was wrong.
 
 ## Integrations and non-functional
 
-- **Claude Code and Codex:** started as separate processes, without the variables of a session you're in. Nothing a session started (a dev server, a browser) may be left behind. A process group of its own isn't enough for that: Claude Code gives each command another one, so the script ends every process under the session.
+- **Claude Code and Codex:** started as separate processes, without the variables of a session you're in. Nothing a session started (a dev server, a browser) may be left behind. A process group of its own isn't enough for that: Claude Code gives each command another one, and what its command started is under nothing any more once that command has ended. So the script gives everything it starts a variable, and ends every process that has it, is under one that has it, or is in the same group.
 - **Model:** the one the user normally uses. `--model` changes it for the run.
 - **Limits, with flags:** `--session-minutes 90`, `--hours 8`, `--repairs 2`.
 - **Cost:** runs on the account the agent is signed in to. There's no spending limit in this version. The report shows what each session used, as the agent reports it.
@@ -212,12 +217,12 @@ Deleting the folder forgets the run. The branch and its commits stay.
 
 **Limits, stopping and continuing**
 
-- [ ] AC14: A session over its time limit is stopped with everything it started, and counts as a failed try. [unit]
-- [ ] AC15: At a usage limit the run waits and goes on with the same milestone, without using a repair. When the reset falls outside the run's time, or isn't known, it stops. [unit]
-- [ ] AC16: An expired sign-in stops the run with the command to sign in, and doesn't use up repairs. [unit]
-- [ ] AC17: Ctrl+C leaves no processes behind, a clean tree and a run that can be continued. [unit]
-- [ ] AC18: The same command continues at the first milestone that isn't done, also after the user changed the spec. Finished milestones aren't built again. [unit]
-- [ ] AC19: Two runs can't work in one folder at the same time, and a lock left by a crash doesn't block the next one. [unit]
+- [x] AC14: A session over its time limit is stopped with everything it started, and counts as a failed try. [unit]
+- [x] AC15: At a usage limit the run waits and goes on with the same milestone, without using a repair. When the reset falls outside the run's time, or isn't known, it stops. [unit]
+- [x] AC16: An expired sign-in stops the run with the command to sign in, and doesn't use up repairs. [unit]
+- [x] AC17: Ctrl+C leaves no processes behind, a clean tree and a run that can be continued. [unit]
+- [x] AC18: The same command continues at the first milestone that isn't done, also after the user changed the spec. Finished milestones aren't built again. [unit]
+- [x] AC19: Two runs can't work in one folder at the same time, and a lock left by a crash doesn't block the next one. [unit]
 
 **Final review and report**
 
@@ -256,7 +261,7 @@ Tracer bullets: milestone 1 is the thinnest run that really works. Every milesto
 
 AC27 comes after milestone 5 at the earliest, and before the release.
 
-**Built so far:** milestones 1 to 3 (2026-12-25). Next: `/build docs/specs/01-unattended-build.md milestone 4`.
+**Built so far:** milestones 1 to 4 (2026-12-25). Next: `/build docs/specs/01-unattended-build.md milestone 5`.
 
 ## Risks and assumptions
 
@@ -272,7 +277,10 @@ AC27 comes after milestone 5 at the earliest, and before the release.
 
 - Assumptions 1 to 5 below hold. A refused command is also an event of its own (`permission_denied`), and a finished subagent is a `task_notification` with the status `completed`.
 - **After its report, a session keeps running for as long as a command it left in the background.** The script ends it when it has been quiet for a minute.
-- **Ending a session's process group leaves the commands it started running.** The script looks for every process under the session. That misses one whose own parent has ended already (`npm run dev &`), so milestone 4 has to find another way for those (AC14, AC17).
+- **Ending a session's process group leaves the commands it started running,** and looking under the session misses one whose own parent has ended already. A real session ran a script that started a server and then ended: the server was under nothing, in a group of its own, and still had the variable that the script gives to everything it starts. So that's how it's found.
+- **Claude Code refuses `npm run dev &` in a session where nobody can answer,** also when a line allows `npm run dev`: it says that it can't check what runs in the background. What an allowed script starts is another matter.
+- **What a session writes at a usage limit, and when the sign-in isn't valid any more,** was seen with the real Claude Code and a small server of our own that answers as the API does, so without reaching a real limit. At a limit: a `rate_limit_event` with the status `rejected` and the reset in seconds, and a last event with `is_error` and status 429. Sessions that go well have such an event too, with the status `allowed`. Without a limit of the plan behind it, Claude Code tries a 429 again by itself for some minutes. When the reset has passed already there's no such event, so the script stops there. A sign-in that isn't valid any more: `authentication_failed`, after two tries of its own.
+- **`claude auth status` says that you're signed in, and exits 0, when the sign-in has ended.** Only `loginExpiresAt` shows it. That's the last possible date: by its own words, the sign-in ends in the three days before it.
 - **A session may set the spec to `done` itself** when it builds the last milestone. It's told not to, and the script puts it back when the milestone isn't done.
 - **What `--disallowedTools` names is refused** even when `--allowedTools` names it too, for commands and for reading files.
 - **A repair works as `/build <spec> milestone <n>` with the findings after it.** A real one fixed what the output of a check asked for, committed it, had everything since the start of the milestone reviewed, and reported `done`. A session may also read the full output, which is in the Git folder. This was seen before the fixes from milestone 2's review; the final code has run only with the fake agent, also on the commits those real sessions made, with the same result.
@@ -284,15 +292,15 @@ AC27 comes after milestone 5 at the earliest, and before the release.
 - **The first package can make the Install line in AGENTS.md wrong.** In an app where that line said there was nothing to install, a session added an approved package, finished the work, and then stopped to ask about the line, because it may not change the Commands. That's by the rules, but the user could have been asked before the run: something for the skill in milestone 6 to look at.
 - **A `*` in a line can't be escaped.** `Bash(node a\*b)` didn't allow `node a*b`. So the line for a command with a `*` in it allows more than that command.
 
-**Assumptions, unverified until a real run** (1 to 5 are verified, see above; 9 is settled)
+**Assumptions, unverified until a real run** (1 to 7 are verified, see above; 9 is settled)
 
 1. A Claude Code session started with `--json-schema` and `--output-format stream-json` puts its structured answer in the last event. Breaks at: milestone 1.
 2. With `--permission-prompts none`, a command that git-guard wants to ask about is refused and the session goes on. Breaks at: milestone 1.
 3. The last event lists the commands that were refused. Breaks at: milestone 1, needed in 3.
 4. `/build` started by name in a headless session follows all its steps, including the reviewer. The behaviour tests saw this for a plain request, not for a spec milestone. Breaks at: milestone 1.
 5. An allow rule for `npm install zod` doesn't also allow `npm install zod other`. Breaks at: milestone 3. The `package.json` check covers it either way.
-6. At a usage limit, the session's record says when it resets. The documentation says so; nobody has seen it here. Breaks at: milestone 4.
-7. `claude auth status` gives the date the sign-in expires (seen in 2.1.354). Breaks at: milestone 4.
+6. At a usage limit, the session's record says when it resets. Verified with a server of our own that sends the headers Claude Code looks for. The real API may send others. Then the script stops, and doesn't wait. Breaks at: the first real limit.
+7. `claude auth status` gives the date the sign-in expires (seen in 2.1.354).
 8. Codex's record says that a subagent ran, but not which one (seen in 0.180.0), so there the reviewer check is weaker. Breaks at: milestone 7.
 9. ~~A session doesn't change what the check commands run.~~ Settled in milestone 2: it could, so the script now looks for it (decisions 36 and 37).
 10. `claude auth status` exits 0 for every way of signing in, and a session can sign in without the user's own settings. Someone who signs in through those settings (`apiKeyHelper`, or variables under `env`) passes the start condition, and then the first session fails. Seen with one subscription only. Breaks at: the first user who signs in another way.
@@ -302,6 +310,8 @@ AC27 comes after milestone 5 at the earliest, and before the release.
 14. Packages come in through a `package.json` that Git sees. The script doesn't look in a catalog or `overrides` in `pnpm-workspace.yaml` (a change there gives a warning), in a repository inside the project, or in what `npx` runs when the project allows that. Breaks at: the first project with a pnpm catalog.
 15. The exact install command works where the package is needed. pnpm and Yarn may refuse to add one in the root of a workspace without `-w` or `-W`; then it's listed as refused, or fails. Breaks at: the first workspace with one of those.
 16. Nobody else changes files in the folder during a run. The script can't tell their work from the session's, so it would go to the side branch with the rest. Breaks at: the first user who works in the folder during a run.
+17. What a session leaves running can be found. On a Mac, nobody can see the variables of a system program (`/bin/sleep`, `/usr/bin/python3`) or of one that renamed itself (`npm`). Those are found when another process in their group can be, or when the command that started them ran for a second or more. On Linux all of them can be, but this has only run on a Mac so far. Breaks at: a system program that a very short command left behind, and the first run of the tests on Linux.
+18. A lock belongs to a run when the command of that process has `build-spec` in it. Breaks at: a copy of the script under another name.
 
 ## Decision log
 
@@ -335,11 +345,11 @@ AC27 comes after milestone 5 at the earliest, and before the release.
 | 25 | Must the checks pass before the run starts? | Yes. Otherwise nobody can tell what the run broke. | agent |
 | 26 | Limit for one check? | 30 minutes. | agent |
 | 27 | Where does this spec live? | Here, listed as template-only. Its criteria and next step aren't copied into the empty app forms. | agent |
-| 28 | Which milestone gets the lock? | Milestone 1 refuses a second run and takes over from one that's gone, because AC2 covers every start condition. Milestone 4 keeps AC19. | agent |
+| 28 | Which milestone gets the lock? | Milestone 1 refuses a second run and takes over from one that's gone, because AC2 covers every start condition. Milestone 4 keeps AC19, and changes how it's written down (52). | agent |
 | 29 | Which of the user's own settings does a session get? | The model and what they deny. The rest isn't loaded, because it may allow more than the project does. That also leaves out their own hooks and "ask" rules. No MCP servers either. | agent |
 | 30 | Does a parked open question stop the run? | Yes, like any other. Its default has to be in the Decision log first, or a session would have to guess that it counts. | agent |
 | 31 | What if the checks change files themselves? | The run doesn't start: the script couldn't tell that from work a session left behind. | agent |
-| 32 | What happens to a run that stopped, until milestone 4? | The same command refuses, says why the run stopped, and how to start over. | agent |
+| 32 | What happens to a run that stopped, until milestone 4? | The same command refuses, says why the run stopped, and how to start over. Since milestone 4 it continues. | agent |
 | 33 | May a session touch other branches? | No, the milestone fails. Decision 5 says never main, and a session could move it without leaving the run's branch. | agent |
 | 34 | New files that Git ignores? | A warning, not a failure: most are caches, but one that the app needs is missing from a fresh clone. | agent |
 | 35 | Who sets the spec's status? | Only the script. A session that says `done` too early would make the next start say that the spec is already built. | agent |
@@ -355,6 +365,16 @@ AC27 comes after milestone 5 at the earliest, and before the release.
 | 45 | Which decisions does the summary list? | Every row that's new or changed in the Decision log since the milestone started, whoever it says decided it: nobody else was there. | agent |
 | 46 | What if a session asks, but also did something it may not do? | The milestone has failed, and both are told. An answer alone wouldn't be enough. | agent |
 | 47 | Which line would allow a refused command? | The exact one, for each part that was refused. A `*` that was in the command stays, and the summary says that it stands for anything. None for a whole script (a heredoc, or more than 200 letters), because it would never match again, and none for adding a package: that has to be approved in the spec. | agent |
+| 48 | How does the script find what a session left running? | By a variable that everything it starts gets, then by what's under those, and by their process groups. It ends that after every session and every check, not only when it stops: a server that's still there could be what the browser tests look at. | agent |
+| 49 | Is everything ended at once? | No. It's asked first, and gets 5 seconds. Otherwise Git could leave a lock file behind, and the work couldn't be saved. | agent |
+| 50 | What does a continued run do with the work of a milestone that stopped? | Nothing: it starts that milestone again from the last good one. The work stays on its side branch. Only a wait for the usage limit goes on from the work that's there. | agent |
+| 51 | Must the folder be on the run's branch to continue? | Yes. The script doesn't switch by itself, because the user may have put the answer in the spec on the branch they're on now, and it would be missed. | agent |
+| 52 | One lock file, or one for each run? | One for each. With a single file, two runs that start together after a crash could both take it over. Now each writes its own before it looks for others, so both may refuse, but never both start. | agent |
+| 53 | May the user change milestones that are done? | Not their titles, or their order. New work comes after them. What isn't built yet can change freely. | agent |
+| 54 | What does `--from` say about the milestones before it? | That they weren't built or checked in this run. They're `skipped`, not `done`, because only the user says that they work. | agent |
+| 55 | Does the usage limit use a try? | No repair, but it does count as a try, so each session keeps its own record. When it's reached during a repair, the next session still hears what had to be repaired. | agent |
+| 56 | Does an API error that isn't the limit or the sign-in stop the run? | No, it counts as a failed try, as before. | agent |
+| 57 | What if the work of the last session can't be put aside? | The run doesn't go on until that's solved. Otherwise work that nobody checked would become what the next session starts from. | agent |
 
 ## Open questions
 
