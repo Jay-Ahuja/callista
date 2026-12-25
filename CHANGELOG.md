@@ -10,6 +10,8 @@ Each entry says what changed and the real problem that prompted it. Apps record 
 
 ## [Unreleased]
 
+## [4.1.0] - 2026-12-24
+
 ### Plugins for Claude Code, Codex and Antigravity
 
 Using Callista meant copying the whole template into every app, and pulling each skill fix into each app with `/template-sync`. A plugin is installed once for all your apps, and one update brings its skills up to date in every one of them.
