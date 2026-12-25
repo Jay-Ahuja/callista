@@ -137,7 +137,9 @@ test("skills only the user starts are still marked in each build", () => {
       read(plugin("codex"), "skills", s, "agents/openai.yaml"),
       /allow_implicit_invocation: false/,
     );
-    for (const agent of AGENTS) assert.match(skill(agent, s), /Only the user starts this skill/);
+    // Before anything else, so an agent that opened the file by itself stops there.
+    for (const agent of AGENTS)
+      assert.match(skill(agent, s), /^---\n[^]*?\n---\n\n\*\*Only the user starts this skill\.\*\*/);
   }
 });
 
@@ -319,6 +321,15 @@ test("setup never changes a file that's already there, and says where its own ve
   assert.ok(fs.existsSync(path.join(app, ".claude/settings.json")), "the missing ones are still added");
 });
 
+test("setup fails loudly when it can't write a file, instead of saying you already have it", (t) => {
+  const app = temp(t, "project");
+  fs.mkdirSync(path.join(app, "docs"), { mode: 0o500 });
+  const r = setup("claude", app);
+  fs.chmodSync(path.join(app, "docs"), 0o700);
+  assert.notEqual(r.status, 0);
+  assert.match(r.out, /EACCES/);
+});
+
 test("setup refuses your home folder", (t) => {
   const home = temp(t, "home");
   const r = setup("claude", home, { env: { ...process.env, HOME: home, USERPROFILE: home } });
@@ -333,15 +344,21 @@ test("--check passes here, and finds a changed source, a missing file and a left
   assert.equal(build(dir, "--check").status, 0, build(dir, "--check").stderr);
   fs.appendFileSync(path.join(dir, "docs/reference/deploy-wizard.sh"), "# changed\n");
   fs.rmSync(path.join(dir, "plugins/codex/plugin.json"));
-  fs.writeFileSync(path.join(dir, "plugins/claude/skills/old.md"), "left over\n");
+  fs.mkdirSync(path.join(dir, "plugins/claude/skills/gone"));
+  fs.writeFileSync(path.join(dir, "plugins/claude/skills/gone/old.md"), "left over\n");
+  const hook = path.join(dir, "plugins/codex/skills/bootstrap-project/references/pre-commit/pre-commit");
+  fs.chmodSync(hook, 0o644);
   const check = build(dir, "--check");
   assert.equal(check.status, 1);
   assert.match(check.stderr, /plugins\/claude\/skills\/deploy\/references\/deploy-wizard\.sh: out of date/);
   assert.match(check.stderr, /plugins\/codex\/plugin\.json: missing/);
-  assert.match(check.stderr, /plugins\/claude\/skills\/old\.md: left over/);
-  assert.ok(fs.existsSync(path.join(dir, "plugins/claude/skills/old.md")), "--check writes nothing");
+  assert.match(check.stderr, /plugins\/claude\/skills\/gone\/old\.md: left over/);
+  assert.match(check.stderr, /plugins\/codex\/.*pre-commit\/pre-commit: out of date/, "no longer executable");
+  const template = spawnSync("node", [path.join(dir, "scripts/template/check.mjs")], { encoding: "utf8" });
+  assert.match(template.stderr, /plugins\/codex\/plugin\.json: missing/, "CI's check says so too");
+  assert.ok(fs.existsSync(path.join(dir, "plugins/claude/skills/gone/old.md")), "--check writes nothing");
   assert.equal(build(dir).status, 0);
-  assert.ok(!fs.existsSync(path.join(dir, "plugins/claude/skills/old.md")));
+  assert.ok(!fs.existsSync(path.join(dir, "plugins/claude/skills/gone")), "nor its empty folder");
   assert.equal(build(dir, "--check").status, 0);
 });
 
@@ -360,6 +377,22 @@ test("the build stops when the text an edit replaces has changed, and writes not
     read(dir, "plugins/claude/skills/bootstrap-project/SKILL.md"),
     skill("claude", "bootstrap-project"),
   );
+});
+
+test("the build stops when an app's own file mentions one that's only in the template", (t) => {
+  const dir = copyOfTemplate(t);
+  fs.appendFileSync(path.join(dir, "docs/requirements.md"), "\nSee docs/GUIDE.md.\n");
+  const r = build(dir);
+  assert.equal(r.status, 1);
+  assert.match(r.stderr, /docs\/requirements\.md.*docs\/GUIDE/s);
+});
+
+test("macOS folder files don't end up in the plugins", (t) => {
+  const dir = copyOfTemplate(t);
+  for (const d of [".claude/skills", ".claude/rules", "plugins"])
+    fs.writeFileSync(path.join(dir, d, ".DS_Store"), "x");
+  const r = build(dir, "--check");
+  assert.equal(r.status, 0, r.stderr);
 });
 
 test("the build stops when a skill starts to use a template file that isn't bundled", (t) => {
