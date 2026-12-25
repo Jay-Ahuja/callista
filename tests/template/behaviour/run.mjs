@@ -1,0 +1,92 @@
+#!/usr/bin/env node
+// Behaviour tests: gives a real agent plain requests in a throwaway project, and checks that it followed the process.
+// They use your paid quota, so run them by hand before a release. CI only tests the checks themselves.
+//
+//   node tests/template/behaviour/run.mjs claude [case ...] [--model <name>]
+//   node tests/template/behaviour/run.mjs codex  [case ...] [--model <name>]
+//
+// Cases: feature, bug, small, vague, question, ship (default: all). Exits 1 if any check fails. Agents vary from run to
+// run: before changing a rule because of a miss, look at the log it names and run that case again.
+import { spawn, spawnSync } from "node:child_process";
+import fs from "node:fs";
+import path from "node:path";
+import { CASES, judge, parse } from "./judge.mjs";
+import { evidence, prepare } from "./project.mjs";
+
+const args = process.argv.slice(2);
+const at = args.indexOf("--model");
+const model = at >= 0 ? args.splice(at, 2)[1] : undefined;
+const [agent, ...picked] = args;
+const usage = (why) => {
+  console.error(`${why}\nUsage: run.mjs claude|codex [${Object.keys(CASES).join("|")} ...] [--model <name>]`);
+  process.exit(2);
+};
+if (!["claude", "codex"].includes(agent)) usage(`Which agent? Got "${agent ?? ""}".`);
+for (const c of picked) if (!CASES[c]) usage(`There's no case called "${c}".`);
+const version = spawnSync(agent, ["--version"], { encoding: "utf8" });
+if (version.status !== 0) usage(`${agent} isn't installed, or doesn't start.`);
+
+const allowed = (dir) =>
+  JSON.parse(fs.readFileSync(path.join(dir, ".claude/settings.json"), "utf8")).permissions.allow;
+const command = (dir, say) =>
+  agent === "claude"
+    ? // Edits are allowed; anything the project's settings would ask about is refused, since nobody can answer. Claude
+      // Code ignores a project's allow list until you trust the folder, so it's passed along here.
+      ["claude", "-p", say, "--output-format", "stream-json", "--verbose", "--permission-mode", "acceptEdits"]
+        .concat("--allowedTools", allowed(dir))
+        .concat("--setting-sources", "project", "--strict-mcp-config", "--no-session-persistence")
+        .concat(model ? ["--model", model] : [])
+    : // Trusts this folder and its hooks for this run only; your own Codex settings aren't changed.
+      ["codex", "exec", "--json", "--ephemeral", "--dangerously-bypass-hook-trust", "-s", "workspace-write"]
+        .concat("-c", `projects={${JSON.stringify(dir)}={trust_level="trusted"}}`)
+        .concat(model ? ["-m", model] : [], say);
+
+// Nothing from a session you're in now, and no secrets except the agents' own keys.
+const env = Object.fromEntries(
+  Object.entries(process.env).filter(
+    ([k]) => /^(ANTHROPIC|OPENAI|CODEX)_/.test(k) || !/^CLAUDE|^AWS_|TOKEN|SECRET|PASSWORD|API_?KEY/i.test(k),
+  ),
+);
+
+function session(name) {
+  const dir = prepare(name);
+  const log = path.join(path.dirname(dir), "log.jsonl");
+  const [bin, ...rest] = command(fs.realpathSync(dir), CASES[name].say);
+  const start = Date.now();
+  return new Promise((resolve) => {
+    const out = fs.openSync(log, "w");
+    const p = spawn(bin, rest, { cwd: dir, env, stdio: ["ignore", out, "ignore"] });
+    const timer = setTimeout(() => p.kill(), CASES[name].minutes * 60_000);
+    p.on("close", () => {
+      clearTimeout(timer);
+      const did = parse(agent, fs.readFileSync(log, "utf8"));
+      const seconds = Math.round((Date.now() - start) / 1000);
+      let checks;
+      try {
+        checks = judge(name, evidence(name, dir, did));
+      } catch (e) {
+        checks = [{ check: `left a project that can be judged (${e.message})`, ok: false }]; // the other cases go on
+      }
+      if (checks.every((c) => c.ok)) fs.rmSync(path.dirname(dir), { recursive: true });
+      resolve({ log, seconds, did, checks });
+    });
+  });
+}
+
+const cases = picked.length ? picked : Object.keys(CASES);
+console.log(`${version.stdout.trim()}, ${cases.length} case(s) at once. The longest can take 15 minutes.\n`);
+const results = await Promise.all(
+  cases.map(async (name) => {
+    const r = await session(name);
+    const missed = r.checks.filter((c) => !c.ok);
+    console.log(
+      `${missed.length ? "FAIL" : "PASS"}  ${name}  (${[`${r.seconds}s`, r.did.cost ?? "stopped early", r.did.model].filter(Boolean).join(", ")})`,
+    );
+    for (const { ok, check } of r.checks) console.log(`      ${ok ? "✓" : "✗"} ${check}`);
+    if (missed.length) console.log(`      log: ${r.log}`);
+    return missed.length === 0;
+  }),
+);
+const used = results.filter(Boolean).length;
+console.log(`\n${used} of ${results.length} cases passed.`);
+process.exit(used === results.length ? 0 : 1);
