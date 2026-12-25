@@ -10,6 +10,26 @@ Each entry says what changed and the real problem that prompted it. Apps record 
 
 ## [Unreleased]
 
+### Plugins for Claude Code, Codex and Antigravity
+
+Using Callista meant copying the whole template into every app, and pulling each skill fix into each app with `/template-sync`. A plugin is installed once for all your apps, and one update brings its skills up to date in every one of them.
+
+- **Three plugins, built from the same files as the template** (`scripts/template/plugins.mjs`, output in `plugins/`). `.claude/` stays the one place you edit. CI fails when a build is out of date, and the build stops when a skill points at a file the plugin wouldn't have.
+- **`/bootstrap-project` adds each app's own files** (`scripts/template/setup.mjs`): AGENTS.md, the rules, settings and project docs. It never changes a file that's there.
+- **Skills stand down in projects that aren't set up for Callista** (no `Template:` line in AGENTS.md), because an installed plugin is on in every project. git-guard isn't limited like that: in Claude Code and Antigravity it protects every project.
+- **In Codex, the reviewer, git-guard and its approval rules go into the app, not the plugin.** git-guard relies on the rules it was made with. If only one of them were updated, a risky command could run without anyone being asked. Every Codex skill that changes something first checks that git-guard is on, and stops if it isn't.
+- **Not done yet:** the behaviour tests don't cover the plugins, only one small app has been built with each of the Claude Code and Codex ones, and nothing updates the files setup wrote. `/template-sync` is left out of the plugins until it can. The Antigravity plugin follows its documentation and has never been installed.
+
+**To upgrade an app:** nothing to do. The template works as before, and new apps made from it don't get `plugins/`.
+
+### `/build` doesn't ask twice about a spec you approved
+
+In the first plugin trials, both agents built the first milestone of an approved spec. Codex stopped to ask because it touched more than about 8 files; Claude Code changed 13 without asking. The rule didn't say which was right.
+
+- **Approving a spec now also approves building its milestones,** however many files they touch. `/build` still stops for behaviour or a data model change that isn't in the spec, and for a significant dependency you haven't approved. Without a spec, nothing changes.
+
+**To upgrade an app:** `/template-sync` brings the new `/build`.
+
 ### Proof that it works
 
 Until now, "the agent writes the test first and gets a review" was something the instructions asked for. Nothing checked that agents do it.

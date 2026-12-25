@@ -1,0 +1,15 @@
+{
+  "name": "callista",
+  "description": "A five-command workflow for building apps: interview, set up, build test-first with an independent review, polish and deploy.",
+  "owner": {
+    "name": "Jay Ahuja",
+    "url": "https://github.com/Jay-Ahuja"
+  },
+  "plugins": [
+    {
+      "name": "callista",
+      "source": "./plugins/claude",
+      "description": "A five-command workflow for building apps: interview, set up, build test-first with an independent review, polish and deploy."
+    }
+  ]
+}

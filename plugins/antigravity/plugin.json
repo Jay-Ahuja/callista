@@ -1,0 +1,14 @@
+{
+  "$schema": "https://antigravity.google/schemas/v1/plugin.json",
+  "displayName": "Callista",
+  "name": "callista",
+  "version": "4.0.0",
+  "description": "A five-command workflow for building apps: interview, set up, build test-first with an independent review, polish and deploy.",
+  "author": {
+    "name": "Jay Ahuja",
+    "url": "https://github.com/Jay-Ahuja"
+  },
+  "homepage": "https://github.com/Jay-Ahuja/callista",
+  "repository": "https://github.com/Jay-Ahuja/callista",
+  "license": "MIT"
+}

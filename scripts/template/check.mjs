@@ -115,7 +115,8 @@ const userSkills = new Set(
       frontmatter(`.claude/skills/${d}/SKILL.md`)?.["user-invocable"] !== "false",
   ),
 );
-const mdFiles = files.filter((f) => f.endsWith(".md"));
+// plugins/ is built from the files checked here, and written for apps, where other paths exist. See section 7.
+const mdFiles = files.filter((f) => f.endsWith(".md") && !f.startsWith("plugins/"));
 for (const f of mdFiles) {
   const text = fs.readFileSync(path.join(ROOT, f), "utf8");
   for (const [, cmd] of text.matchAll(/`\/([a-z][a-z-]+)[\s`]/g)) {
@@ -194,6 +195,9 @@ try {
       "scripts",
       "tests",
       ".github",
+      "plugins",
+      ".claude-plugin",
+      ".agents",
     ],
     { cwd: ROOT, stdio: ["ignore", "pipe", "ignore"] },
   )
@@ -210,6 +214,13 @@ try {
   execFileSync("node", [path.join(ROOT, "scripts/agent-files.mjs"), "--app", ROOT, "--check"], {
     stdio: "pipe",
   });
+} catch (e) {
+  errors.push(e.stderr.toString().trim());
+}
+
+// --- 7. The plugins match the files they're built from ----------------------------------------
+try {
+  execFileSync("node", [path.join(ROOT, "scripts/template/plugins.mjs"), "--check"], { stdio: "pipe" });
 } catch (e) {
   errors.push(e.stderr.toString().trim());
 }

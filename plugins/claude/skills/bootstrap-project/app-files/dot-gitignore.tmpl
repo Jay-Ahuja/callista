@@ -1,0 +1,26 @@
+.DS_Store
+.env
+.env.*
+!.env.example
+.claude/settings.local.json
+.claude/worktrees/
+CLAUDE.local.md
+node_modules/
+.venv/
+__pycache__/
+.pytest_cache/
+# build output at the repo root only (an unanchored `build/` also matched .claude/skills/build/)
+/dist/
+/build/
+
+# browser tests
+test-results/
+playwright-report/
+blob-report/
+playwright/.cache/
+
+# throwaway prototypes from /interview
+prototypes/
+
+# /template-sync review material (deleted after a sync)
+.template-sync/

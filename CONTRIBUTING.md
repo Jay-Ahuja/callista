@@ -32,6 +32,14 @@ Edit skills, subagents and hooks in `.claude/`, then run `node scripts/agent-fil
 
 A change to the git-guard hook has to hold in every agent's format; `tests/template/agents.test.mjs` covers them.
 
+## The plugins
+
+`plugins/` holds the Claude Code, Codex and Antigravity plugins, and is built too: after `scripts/agent-files.mjs`, run `node scripts/template/plugins.mjs` and commit what it writes. Never edit `plugins/` by hand. CI fails when it's out of date.
+
+- **Different wording for a plugin** goes in `scripts/template/plugin-edits.mjs`. The build stops when the text an edit replaces has changed, so a reworded skill can't quietly lose its edit.
+- **A file a skill reads or runs** goes in `BUNDLES` there, which copies it into that skill's folder. The build stops when a skill mentions a template file that isn't bundled.
+- **A new file every app needs** goes in `APP_FILES` in `scripts/template/plugins.mjs`; `scripts/template/setup.mjs` adds it to new apps.
+
 ## Writing skills
 
 - **Frontmatter:**
