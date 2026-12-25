@@ -222,7 +222,7 @@ ${rows.map(([y, cmd, from, to, col, result, go]) => `${t(0, y + 5, cmd, "m", 'st
 // --- how a mistake becomes a rule ---
 function learn(c) {
   const cards = [
-    [1, "One app", ["Save stored words", "that were no longer", "on screen"], c.line, c.bg],
+    [1, "One app", ["Save stored words", "that were removed", "from the list"], c.line, c.bg],
     [259, "The template", ["New rule: don't act", "on a result that is", "out of date"], c.blue, c.soft],
     [517, "Your other apps", ["The rule arrives,", "and your own edits", "are kept"], c.line, c.bg],
   ];
