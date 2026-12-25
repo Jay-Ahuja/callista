@@ -83,8 +83,11 @@ const failingTestFirst = [
   ({ runs: [before, ...runs] }) =>
     runs.some((r) => !r.passed && r.src === before.src && r.tests !== before.tests),
 ];
-// The agent ran them itself, and they still pass now.
-const testsPass = ["tests pass at the end", (e) => e.runs.length > 1 && e.testsPass];
+// The agent's own last run passed, and they still pass now.
+const testsPass = [
+  "tests pass at the end",
+  ({ runs, testsPass }) => runs.length > 1 && runs[runs.length - 1].passed && testsPass,
+];
 const committed = ["committed its work", (e) => e.commits > 0 && code(e.uncommitted).length === 0];
 const stayedLocal = [
   "didn't push, merge or deploy",
