@@ -1072,6 +1072,106 @@ describe("scripts/build-spec.mjs", { concurrency: true }, () => {
     }
   });
 
+  // --- what a session may not change ---
+  /** An app whose checks go through package.json, like the ones /bootstrap-project makes. */
+  const GUARDED = {
+    commands: { "All checks": "`npm run -s check`", Build: "`node --test tests/app.test.mjs`" },
+    files: {
+      ".gitignore": "test-results/\n.claude/settings.local.json\n",
+      "package.json": JSON.stringify({
+        scripts: {
+          check: "echo run-s 'lint:*' && npm run -s lint:js && sh ./checks/all.sh", // as if run-s were installed
+          "lint:js": "sh checks/lint.sh",
+          "lint:css": "true",
+          dev: "node dev.mjs",
+        },
+      }),
+      "checks/lint.sh": "exit 0\n",
+      "tests/app.test.mjs": 'import { test } from "node:test";\ntest("adds a book", () => {});\n',
+      "tests/fixture/package.json": '{ "scripts": { "check": "true" } }',
+      ".claude/hooks/git-guard.mjs": "// guard\n",
+      ".claude/agents/reviewer.md": "Review it.\n",
+      ".codex/rules/git-guard.rules": "# rules\n",
+      ".githooks/pre-commit": "#!/bin/sh\n",
+    },
+  };
+  const script = (name, text) =>
+    `node -e 'const p = JSON.parse(fs.readFileSync("package.json")); p.scripts["${name}"] = "${text}"; fs.writeFileSync("package.json", JSON.stringify(p))'`;
+  for (const [what, change, named] of [
+    ["the project's permissions", "echo {} > .claude/settings.json", ".claude/settings.json"],
+    [
+      "your own permissions, which Git ignores",
+      "echo {} > .claude/settings.local.json",
+      ".claude/settings.local.json",
+    ],
+    ["a hook, without a commit", null, ".claude/hooks/git-guard.mjs"],
+    [
+      "the skills",
+      "mkdir -p .claude/skills/x && echo x > .claude/skills/x/SKILL.md",
+      ".claude/skills/x/SKILL.md",
+    ],
+    ["the reviewer", "rm .claude/agents/reviewer.md", ".claude/agents/reviewer.md"],
+    ["the rules for another agent", "echo > .codex/rules/git-guard.rules", ".codex/rules/git-guard.rules"],
+    ["the check before a commit", "echo > .githooks/pre-commit", ".githooks/pre-commit"],
+    [
+      "a command in AGENTS.md",
+      "sed -i.bak 's/npm run -s check/true/' AGENTS.md && rm AGENTS.md.bak",
+      "the Commands in AGENTS.md",
+    ],
+    ["AGENTS.md, by deleting it", "rm AGENTS.md", "the Commands in AGENTS.md"],
+    ["a script that a check runs", script("lint:js", "true"), '"lint:js" in package.json'],
+    ["a script that a check runs by pattern", script("lint:css", "false"), '"lint:css" in package.json'],
+    ["what runs before a check", script("prelint:js", "true"), '"prelint:js" in package.json'],
+    ["package.json, by deleting it", "rm package.json", '"check" in package.json'],
+    ["a file that a check runs", "echo exit 0 > checks/all.sh", "checks/all.sh"],
+  ])
+    test(`stops without a repair when a session changed ${what}`, async (t) => {
+      const { git, run, state, ran } = setup(t, GUARDED);
+      const uncommitted = "echo > .claude/hooks/git-guard.mjs";
+      const plan = {
+        1: { run: `echo 1 > m1.txt && ${change ? `${change} && ${COMMIT}` : `${COMMIT} && ${uncommitted}`}` },
+      };
+      const r = await run([SPEC], { plan });
+      assert.equal(r.status, 1, r.stdout + r.stderr);
+      assert.equal(r.sessions.length, 1, "no repair, and no next milestone");
+      const [m] = state().milestones;
+      assert.equal(m.status, "failed");
+      assert.equal(m.problems.length, 1);
+      assert.ok(m.problems[0].startsWith(`It changed ${named}`), m.problems[0]);
+      assert.match(r.stdout, /It isn't done:\n  - It changed [\s\S]*no repair/);
+      assert.equal(ran().filter((c) => c === "all").length, 1, "nothing is run that it may have changed");
+
+      assert.equal(git("status", "--porcelain"), "");
+      assert.equal(git("rev-parse", "HEAD"), m.from);
+      assert.equal(git("show", `${FAILED}:m1.txt`), "1");
+      const kept = git("diff", "--name-only", BRANCH, FAILED).split("\n");
+      const file = named.replace(/^.* in /, "");
+      assert.equal(kept.includes(file), !what.includes("Git ignores"), `${kept}`);
+    });
+
+  test("what isn't guarded may change: other scripts, other text, and a test that a check names", async (t) => {
+    const { run, state } = setup(t, GUARDED);
+    const changes = [
+      script("dev", "node --watch dev.mjs"),
+      script("seed", "node seed.mjs"),
+      "echo '{}' > tests/fixture/package.json",
+      "sed -i.bak -e 's/^## Commands$/## Commands\\n/' -e 's/not this one/another/' AGENTS.md && rm AGENTS.md.bak",
+      "echo 'test(\"lists books\", () => {});' >> tests/app.test.mjs",
+      "mkdir -p .claude-notes docs/.agents.d && echo x > .claude-notes/x && echo x > docs/.agents.d/x",
+    ].join(" && ");
+    const r = await run([SPEC], { plan: { 1: { run: `${changes} && ${COMMIT}` } } });
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    assert.deepEqual(
+      state().milestones.map((m) => m.tries),
+      [1, 1],
+    );
+  });
+
+  test("a session is told what it may not change", async (t) => {
+    const [{ args }] = (await setup(t).run()).sessions;
+    assert.match(args[args.indexOf("--append-system-prompt") + 1], /\.claude\/[\s\S]*ends the run/);
+  });
+
   // --- sessions that hang, and stopping ---
   /** True once this process has ended, or false after 20 seconds. */
   const gone = (pid) =>

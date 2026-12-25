@@ -251,7 +251,7 @@ function readCommands() {
 }
 
 // --- a session ---
-const RULES = `You are one session of an unattended run: nobody is watching, and nobody can answer. Don't ask questions and don't wait for approval. Build only the milestone you're given, on the current branch, and don't start the next one. If you can't finish, or need a decision that only the user can make, don't guess: report "not done" and say what is missing. When a command is refused, don't look for a way around it. Leave the spec's Status line alone: the script that started you sets it. Before you report, wait for every subagent and stop everything you left running: the session ends with your report. Report "done" only when all of this is true: every acceptance criterion of the milestone is met, all checks pass, the reviewer subagent has finished and you fixed its blockers and should-fixes, the docs are updated, and everything is committed.`;
+const RULES = `You are one session of an unattended run: nobody is watching, and nobody can answer. Don't ask questions and don't wait for approval. Build only the milestone you're given, on the current branch, and don't start the next one. If you can't finish, or need a decision that only the user can make, don't guess: report "not done" and say what is missing. When a command is refused, don't look for a way around it. Change nothing in .claude/, .codex/, .agents/, .githooks/ or .husky/, nor the Commands section of AGENTS.md, nor the scripts and files that those commands run: that ends the run. Leave the spec's Status line alone: the script that started you sets it. Before you report, wait for every subagent and stop everything you left running: the session ends with your report. Report "done" only when all of this is true: every acceptance criterion of the milestone is met, all checks pass, the reviewer subagent has finished and you fixed its blockers and should-fixes, the docs are updated, and everything is committed.`;
 const REPORT = {
   type: "object",
   properties: {
@@ -367,6 +367,94 @@ function movedBranches(before) {
   const were = moved.map(([name, { commit }]) => `\n    ${name} was at ${commit}`).join("");
   return were && `The session moved or deleted branches that aren't this run's:${were}`;
 }
+
+// --- what a session may not change: its own permissions, and what checks its work ---
+/** A file as it was at a commit; empty when it wasn't there. */
+const fileAt = (commit, f) =>
+  spawnSync("git", ["show", `${commit}:${f}`], {
+    cwd: project,
+    encoding: "utf8",
+    maxBuffer: 64 * 1024 * 1024,
+  }).stdout;
+/** A file as it is now; empty when it isn't there. */
+const fileNow = (f) => (fs.existsSync(path.join(project, f)) ? read(f) : "");
+/** What differs from a commit, whether or not that's committed. */
+const changedSince = (commit) => [
+  ...files("diff", "--name-only", "--no-renames", commit),
+  ...files("ls-files", "--others", "--exclude-standard"),
+];
+
+const GUARDED = /(^|\/)\.(claude|codex|agents|githooks|husky)\//;
+const LOCAL = ".claude/settings.local.json"; // usually ignored, so Git can't tell when it changes
+const commandsIn = (markdown) =>
+  section(markdown, "Commands")
+    .map((l) => l.text)
+    .filter(Boolean)
+    .join("\n");
+function guardsChanged(m) {
+  const changed = changedSince(m.from);
+  const found = new Set(changed.filter((f) => GUARDED.test(f)));
+  if (fileNow(LOCAL) !== local) found.add(LOCAL);
+  if (commandsIn(fileNow("AGENTS.md")) !== commandsIn(fileAt(m.from, "AGENTS.md")))
+    found.add("the Commands in AGENTS.md");
+  for (const what of checksChanged(m.from, changed)) found.add(what);
+  return [...found];
+}
+
+const TESTS =
+  /(^|\/)(tests?|__tests__|e2e)\/|[._-](test|spec)\.\w+$|(^|\/)test_[^/]+$|Tests?\.(java|kt|cs|swift|php)$/;
+/** The settings of the tools that do the checking. A milestone may need to change those. */
+const SETTINGS =
+  /(^|\/)([^/]+\.config\.[cm]?[jt]s|[jt]sconfig[^/]*\.json|\.(?!git|docker)[\w-]+(rc|ignore)(\.\w+)?|(biome|turbo|nx)\.jsonc?|(pytest|tox|mypy)\.ini|setup\.cfg|(pyproject|ruff)\.toml|(vitest|jest)\.(setup|workspace)\.\w+|conftest\.py|[Mm]akefile|justfile)$/;
+
+/**
+ * What changed in what the checks run, as far as that's written down: the scripts in package.json that a command names,
+ * what those name in turn, and files that aren't tests or settings.
+ */
+function checksChanged(from, changed) {
+  const there = new Set(files("ls-tree", "-r", "--name-only", from));
+  const scripts = (text) => {
+    try {
+      return JSON.parse(text).scripts ?? {};
+    } catch {
+      return {}; // it's gone, or broken: then a script that was there has changed
+    }
+  };
+  const packages = [...there]
+    .filter((f) => path.posix.basename(f) === "package.json" && !TESTS.test(f))
+    .map((f) => ({
+      f,
+      was: scripts(fileAt(from, f)),
+      is: scripts(changed.includes(f) ? fileNow(f) : fileAt(from, f)),
+    }));
+  const found = [];
+  const followed = new Set();
+  // It grows while we follow it.
+  const texts = CHECKS.flatMap((c) => (commands[c] ? { folder: ".", text: commands[c] } : []));
+  for (const { folder, text } of texts)
+    for (const word of text.split(/[\s"'`;&|()=]+/)) {
+      const f = path.posix.join(folder, word);
+      if (there.has(f) && changed.includes(f) && !SETTINGS.test(f) && !titles(fileAt(from, f)).length)
+        found.push(f);
+      const named = (script) =>
+        script === word || (/.\*$/.test(word) && script.startsWith(word.slice(0, -1))); // run-s "lint:*"
+      for (const { f, was, is } of packages)
+        for (const name of Object.keys(was).filter(named)) {
+          if (followed.has(`${f} ${name}`)) continue;
+          followed.add(`${f} ${name}`);
+          for (const script of [`pre${name}`, name, `post${name}`]) {
+            if (was[script] !== is[script]) found.push(`"${script}" in ${f}`);
+            if (was[script]) texts.push({ folder: path.posix.dirname(f), text: was[script] });
+          }
+        }
+    }
+  return found;
+}
+
+/** The names of the tests in a file, for JavaScript, Python and Go. */
+const TITLE =
+  /(?:(?<!\w)(?:test|it)(?:\.(?!describe\b|step\b)\w+)*|[)`])\s*\(\s*(["'`])((?:\\.|(?!\1)[^\\])*)\1\s*,|^[ \t]*(?:async +)?def +(test\w*)|^func +(Test\w+)/gm;
+const titles = (text) => [...text.matchAll(TITLE)].map(([, , js, python, go]) => js ?? python ?? go);
 
 // --- the run ---
 /** Someone may switch branches during a run. Then nothing here may be checked, committed or put back. */
@@ -518,6 +606,7 @@ if (before.length)
 if (uncommitted())
   stop(`The checks change files, so nobody could tell what a session left behind:\n${uncommitted()}`);
 
+const local = fileNow(LOCAL);
 const known = new Set(ignored()); // what the checks and your own work left in ignored places
 const from = git("rev-parse", "HEAD");
 let failed;
@@ -562,6 +651,13 @@ for (const m of state.milestones) {
     const changed = m.to !== before.head || !before.clean;
     reviewed = record.reviewed || (reviewed && !changed);
     say(`${at} the session ended, checking its work`);
+    const guards = guardsChanged(m);
+    if (guards.length) {
+      m.problems = [
+        `It changed ${some(guards)}. A session may not change its own permissions, or what checks its work, so there is no repair for this. If the milestone needs it, change it yourself and start over.`,
+      ];
+      break;
+    }
     m.problems = await check(m, record, others, reviewed);
     stayOnBranch(others); // the checks can take long
   } while (m.problems.length && m.tries <= repairs);
