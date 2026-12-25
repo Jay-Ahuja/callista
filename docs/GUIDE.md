@@ -91,7 +91,7 @@ One feature per run, a few minutes to half an hour each.
 /build docs/specs/02-sharing.md milestone 1
 ```
 
-1. **It writes a short plan.** It stops for your approval if the change touches more than about 8 files, changes the database structure or adds a significant library.
+1. **It writes a short plan.** If you approved a spec for this work, it starts building, and stops only for something the spec doesn't cover or a significant library you haven't approved. Without a spec, it also stops if the change touches more than about 8 files or changes the database structure.
 2. **It builds test-first,** in thin slices that work end to end, with a local commit after each. Every commit runs a quick check of formatting, lint and types.
 3. **It updates the docs:** progress, requirements, Gotchas (surprises) and Assumptions (things that will stop being true later).
 4. **A separate reviewer checks it.** The reviewer hasn't seen the code being written and runs the browser tests itself. The agent fixes what it finds. You can also have the other agent review it: say "and have Codex review it", or tick the box in `docs/guardrails.md` to do it every time. That sends your code to the other agent's company, so it's off by default.

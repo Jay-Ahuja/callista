@@ -17,7 +17,10 @@ Build: (the text typed after this skill's name, or the request you started it fo
      - If it's **small** (see Workflow in AGENTS.md), do it the small way and skip the steps below.
      - If the request is vague in a way that changes what you'd build, ask up to 3 short questions.
      - If it's **large** (new flows, data model changes, permissions, more than ~8 files, open product decisions), say why and switch to `/interview`. If the user would rather not, build it with the plan in step 2 approved first.
-2. **Plan briefly** in chat: files to touch, approach, how you'll verify it (which unit tests, which e2e test). If it touches more than ~8 files, changes the data model, or adds a significant dependency, stop and get approval. If it clearly splits into independent parts, suggest `/parallel-plan` instead.
+2. **Plan briefly** in chat: files to touch, approach, how you'll verify it (which unit tests, which e2e test).
+   - **An approved spec covers this work:** that approval counts for building it, however many files it touches, so start. Stop and get approval only for what the user hasn't approved yet: behaviour or a data model change that isn't in the spec, or a significant dependency.
+   - **No approved spec:** stop and get approval if it touches more than ~8 files, changes the data model, or adds a significant dependency.
+   - If it clearly splits into independent parts, suggest `/parallel-plan` instead.
 3. **Build test-first, one vertical slice at a time** (red → green → refactor):
    1. **Red:** write the test for the next behaviour (unit for logic, e2e for anything a user sees or clicks). Run it, and confirm it fails **for the right reason**: the behaviour is missing, not a typo or import error. Make sure it exercises and asserts _every_ behaviour its title names.
    2. **Green:** write the least code that makes it pass.

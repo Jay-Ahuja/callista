@@ -22,6 +22,14 @@ Using Callista meant copying the whole template into every app, and pulling each
 
 **To upgrade an app:** nothing to do. The template works as before, and new apps made from it don't get `plugins/`.
 
+### `/build` doesn't ask twice about a spec you approved
+
+In the first plugin trials, both agents built the first milestone of an approved spec. Codex stopped to ask because it touched more than about 8 files; Claude Code changed 13 without asking. The rule didn't say which was right.
+
+- **Approving a spec now also approves building its milestones,** however many files they touch. `/build` still stops for behaviour or a data model change that isn't in the spec, and for a significant dependency you haven't approved. Without a spec, nothing changes.
+
+**To upgrade an app:** `/template-sync` brings the new `/build`.
+
 ### Proof that it works
 
 Until now, "the agent writes the test first and gets a review" was something the instructions asked for. Nothing checked that agents do it.
