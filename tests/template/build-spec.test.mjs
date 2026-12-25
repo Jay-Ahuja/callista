@@ -182,7 +182,9 @@ async function until(ready) {
   throw new Error(`still not so after 50 seconds: ${ready}`);
 }
 
-describe("scripts/build-spec.mjs", { concurrency: true }, () => {
+// As many at once as there are cores. With all of them at once, each test takes over a minute on a busy computer, and
+// the time limit in setup() then ends runs that a test still needs.
+describe("scripts/build-spec.mjs", { concurrency: os.availableParallelism() }, () => {
   test("builds each milestone in a session of its own, in order, on a new branch", async (t) => {
     const { app, git, run, state, ran, runFiles } = setup(t);
     const base = git("rev-parse", "HEAD");
