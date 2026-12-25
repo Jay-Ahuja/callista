@@ -20,7 +20,8 @@
     ".claude-plugin/",
     ".agents/plugins/",
     "CHANGELOG.md",
-    "LICENSE"
+    "LICENSE",
+    "docs/specs/01-unattended-build.md"
   ],
   "removedAtBootstrap": ["docs/reference/e2e-nextjs-sqlite/", "docs/reference/e2e-vite-indexeddb/"],
   "managed": [

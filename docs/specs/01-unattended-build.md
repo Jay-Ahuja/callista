@@ -1,0 +1,299 @@
+# 01 — Build a whole approved spec unattended
+
+Status: approved · Created: 2026-12-25 · Spec owner: Jay
+Written by /interview. /build, /parallel-plan and the reviewer read it. If something changes during building, update this spec and say so in the Decision log.
+
+## Summary
+
+`/build-spec` builds every milestone of an approved spec while nobody is watching. A script starts a new agent session for each milestone, each session runs `/build`, and the script checks the result itself before it goes on. At the end there is one branch and one report.
+
+It's for people who use Callista and have an approved spec. Today `/build` does one milestone per run, so someone has to come back and start each one by hand.
+
+## Goals and success signal
+
+- **Goal:** a branch you can trust. Stopping early is fine. Calling something done that isn't is the one failure that matters.
+- **We'll know it worked when:** a real spec with at least 4 milestones runs in one of the maintainer's own apps, every milestone marked done passes all checks from a fresh clone, and the maintainer finds none that claims something it doesn't do.
+
+## Words used here
+
+Kept here because docs/GLOSSARY.md is an empty form that ships to every app.
+
+- **Run:** one spec being built by the script, from start to report. Stopping and continuing is still the same run.
+- **Session:** one headless Claude Code or Codex process that the script starts.
+- **Repair:** a new session that gets the failing output of a milestone and fixes it.
+- **Side branch:** where the work of a milestone that didn't make it is kept.
+
+## Scope
+
+**In this version**
+
+- A script, `scripts/build-spec.mjs`, that builds milestones one at a time on a new branch
+- A skill, `/build-spec`, that finds gaps in the spec first and then gives you the command
+- Repairs, time limits, waiting for a usage limit, stopping and continuing
+- A final review of the whole branch, with one round of fixes
+- A local HTML report
+- Claude Code first, then Codex, then both plugins
+
+**Non-goals / later**
+
+- Building `‖` milestones in parallel (a second spec)
+- Pushing, opening a pull request, merging or deploying
+- Antigravity, Windows, running in the cloud, building several specs in one run
+- Starting a run without the user asking for it
+- Installing packages outside `package.json` projects: there, install them before the run
+
+## Users and permissions
+
+- **The user** starts a run, stops it, continues it, and merges the branch. Only the user starts `/build-spec`, like `/deploy`.
+- **The script** makes the branch, starts sessions, runs checks and saves failed work. It only ever resets the branch it made, and only after the work on it is saved.
+- **A session** can edit files and run what's on the project's allow list, plus installing the spec's approved packages. Everything else is refused. git-guard stays on.
+- **A session can't widen its own permissions.** The script doesn't accept a milestone that changed the agent settings, hooks, skills, reviewer or the Commands section of AGENTS.md. It stops the run.
+
+## Core flows
+
+### Flow 1: getting ready with `/build-spec <spec>`
+
+1. The user types the command. Without a spec path, it takes the only approved spec, or asks which one.
+2. If the spec isn't approved, it says so and points to `/interview`. It doesn't build anything.
+3. It reads every milestone the way a builder would, and lists what it would have to guess. It asks the user those questions, writes the answers in the spec's Decision log and commits them.
+4. It checks that packages the milestones need are under "Approved packages", and asks about any that are missing.
+5. It works out which milestone comes first, from docs/progress.md and the acceptance criteria already ticked.
+6. It prints one command to paste in a terminal, says the folder can't be used during the run, and reminds the user to leave a laptop open and plugged in.
+
+### Flow 2: a run that goes well
+
+1. The user runs `node scripts/build-spec.mjs docs/specs/01-reading-list.md`.
+2. The script checks the start conditions (see the table below) and that all checks pass before anything changes.
+3. It makes the branch `build-spec/01-reading-list` from the current commit and sets the spec's status to `building`.
+4. For each milestone it starts a new session with `/build <spec> milestone <n>` and the rules for working unattended.
+5. When the session ends, the script checks the milestone itself. **Done** means all of this is true:
+   - the session reported the milestone as done
+   - there are new commits, and nothing is left uncommitted
+   - all checks, the build and the browser tests pass when the script runs them
+   - the session's record shows that a reviewer ran
+   - packages in `package.json` are the old ones plus approved ones
+   - permissions, hooks and check commands are unchanged
+6. After the last milestone, a reviewer looks at everything since the branch started. One session fixes blockers and should-fixes, and the script runs every check again.
+7. The script sets the spec's status to `done`, writes the report, and prints a short version with a link to it.
+
+### Flow 3: a milestone that fails
+
+1. One of the script's checks fails, or the session ran out of time.
+2. The script starts a repair: a new session with the milestone, the failing output, and the rule that it must prove whether the app or the test is wrong.
+3. The script checks everything again. It allows 2 repairs per milestone.
+4. Still failing: it saves all the work, also what wasn't committed, on `build-spec/01-reading-list-m5-failed`, and puts the branch back at the last good milestone.
+5. It writes the report, with the failing output and the exact command to continue.
+
+### Flow 4: a decision the spec doesn't settle
+
+1. **Small and easy to undo** (wording, an empty state, a default): the session picks the simplest option, writes it in the Decision log as `agent (unattended)`, and goes on. The report lists these first.
+2. **Big** (data model, permissions, security, a significant dependency that isn't approved, or anything that contradicts the spec): the session stops and says what it needs to know, with its suggestion. The script saves the work on a side branch, as in flow 3, without trying a repair.
+3. The user answers by changing the spec on the run's branch, commits it, and continues the run.
+
+### Flow 5: stopping and continuing
+
+1. Ctrl+C, the 8-hour limit, an expired sign-in or a usage limit that resets too late all end the run the same way: the session and everything it started are stopped, unfinished work goes to a side branch, and the report is written.
+2. Running the same command again continues at the first milestone that isn't done. It checks the start conditions again, and the run gets a new 8 hours.
+
+## Data
+
+Each run keeps its files in the project's git folder (`git rev-parse --git-dir`, then `build-spec/<spec name>/`). They are never committed, and no linter, formatter or test tool sees them.
+
+| File                 | What's in it                                                                                       |
+| -------------------- | -------------------------------------------------------------------------------------------------- |
+| `state.json`         | spec path, branch, first commit, agent, model, time used, why it stopped, and a list of milestones |
+| `logs/m2-try1.jsonl` | the full record of one session                                                                     |
+| `screenshots/m2/`    | copies of the milestone's screenshots, because the next milestone may overwrite them               |
+| `report.html`        | the report                                                                                         |
+| `lock`               | the process that is running now                                                                    |
+
+A milestone in `state.json` has: number, title, status (`waiting`, `building`, `done`, `failed`, `needs you`, `stopped`), tries, first and last commit, check results, decisions, refused commands, reviewer findings that were left, and warnings.
+
+Deleting the folder forgets the run. The branch and its commits stay.
+
+**In the spec template:** a new "Approved packages" line under Integrations. Specs without it have none approved.
+
+## Rules and edge cases
+
+| Situation                                                            | Expected behaviour                                                                                                                                  |
+| -------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| The spec isn't `approved` or `building`, or still has open questions | Refuses to start and points to `/interview`                                                                                                         |
+| The milestones table can't be read                                   | Refuses to start and names the line                                                                                                                 |
+| There are uncommitted changes                                        | Refuses to start and lists them                                                                                                                     |
+| A command in AGENTS.md is still `TODO`                               | Refuses to start and points to `/bootstrap-project`                                                                                                 |
+| A command says "none" (no browser tests, for example)                | Skips it, and the report says that check doesn't exist here                                                                                         |
+| Checks already fail before the run                                   | Refuses to start and shows the failing output                                                                                                       |
+| The agent isn't installed or signed in                               | Refuses to start and gives the command that fixes it                                                                                                |
+| The sign-in expires during the run                                   | Warns before it starts, when the agent says when that is                                                                                            |
+| Another run is going in this folder                                  | Refuses to start. If that process is gone, takes over                                                                                               |
+| The branch exists, but the run's files don't                         | Refuses to start. Never reuses or deletes a branch it doesn't know                                                                                  |
+| Milestones were already built by hand                                | `--from 2` starts at milestone 2. The skill fills this in                                                                                           |
+| The spec is already finished                                         | Says so and links to the report                                                                                                                     |
+| The session says "done", but no reviewer ran                         | Counts as a failed check, and uses a repair                                                                                                         |
+| A repair changes nothing and the checks now pass                     | Done, with a warning: the failure came and went                                                                                                     |
+| Tests were removed or skipped                                        | Done if everything else holds, with a warning in the report, and the final reviewer is told                                                         |
+| A package that isn't approved shows up in `package.json`             | Stops the run. The work goes to a side branch                                                                                                       |
+| Permissions, hooks or check commands changed                         | Stops the run. The work goes to a side branch                                                                                                       |
+| Someone switches branches during the run                             | Stops, and touches nothing                                                                                                                          |
+| A command was refused                                                | The report names it and shows the line that would allow it                                                                                          |
+| A check hangs                                                        | Stopped after 30 minutes, and counts as failed                                                                                                      |
+| A session runs longer than 90 minutes                                | Stopped, and counts as a failed try. The repair goes on from the work that's there                                                                  |
+| The usage limit is reached                                           | Waits if the reset falls within the run's time, then goes on with the same milestone. This doesn't use a repair. With no known reset time, it stops |
+| The final fixes break a check                                        | The branch goes back to before the fixes, and the findings go in the report                                                                         |
+| Text from an agent contains HTML                                     | Shown as text in the report, never run                                                                                                              |
+
+## States and UX
+
+- **Terminal, during a run:** one line for each event, with the time: `02:14  milestone 3 of 6: checks passed, starting milestone 4`. While a session works, it says which milestone, which try, and for how long. No agent chatter.
+- **Terminal, at the end:** milestones done, decisions made for you, why it stopped, and the link to the report.
+- **Report, in this order:** result in one sentence; decisions it made for you; why it stopped and what it needs; each milestone with its checks, warnings, findings left and screenshots; the model and what it used; the commands to continue, or to look at the branch.
+- The report is one file that works offline, on a phone-sized window, in light and dark, with real headings and alt text.
+- Exit codes: 0 when the whole spec is done, 1 when it stopped, 2 when the command was wrong.
+
+## Integrations and non-functional
+
+- **Claude Code and Codex:** started as separate processes, without the variables of a session you're in. Every session gets its own process group, so nothing it started (a dev server, a browser) is left behind.
+- **Model:** the one the user normally uses. `--model` changes it for the run.
+- **Limits, with flags:** `--session-minutes 90`, `--hours 8`, `--repairs 2`.
+- **Cost:** runs on the account the agent is signed in to. There's no spending limit in this version. The report shows what each session used, as the agent reports it.
+- **Sleep:** on macOS the script keeps the computer awake with `caffeinate`. A closed lid still puts a laptop to sleep.
+- **Approved packages:** none. Node 22 and Git, like the other scripts.
+
+## Deploy and operations
+
+- `template.json`: the script goes under `managed`, so `/template-sync` brings it to existing apps. Nothing changes for an app that doesn't use it.
+- **This spec stays in the template's repo.** It goes under `templateOnly`, so new apps don't get it. The template check skips numbered specs, because a spec names commands and files that don't exist yet. Because it isn't an app's spec, its criteria, assumptions and next step are not copied into docs/requirements.md, docs/architecture.md and docs/progress.md: those are empty forms for apps. They live here instead.
+- **AGENTS.md is one word under its cap of 800.** Adding `/build-spec` to the commands only the user starts means shortening something else.
+- After editing `.claude/`, run `node scripts/agent-files.mjs` and `node scripts/template/plugins.mjs`.
+- **Checks for this repo** (AGENTS.md's Commands are `TODO` here on purpose): `node scripts/template/check.mjs`, `node --test tests/template/*.test.mjs`, and both generators with `--check`.
+- `VERSION` and the `[Unreleased]` heading are the maintainer's. Each milestone adds its own lines under that heading.
+
+## Acceptance criteria
+
+**[unit]** runs in CI with a fake agent: a small program called `claude` or `codex` that does what the test tells it to. **[e2e]** runs a real agent by hand, with the behaviour tests, and uses quota. **[manual]** is checked by the maintainer.
+
+**A run**
+
+- [ ] AC1: On a spec with two milestones, the script starts two separate sessions in order, on a new branch, and ends with exit code 0. The branch it started from hasn't moved. [unit]
+- [ ] AC2: Every start condition in the table refuses with its reason and changes nothing: no branch, no commit, no session. [unit]
+- [ ] AC3: A milestone isn't marked done when any one of the first four conditions in flow 2 step 5 is false. One test for each condition. AC7 and AC11 cover the last two. [unit]
+- [ ] AC4: A real agent builds a two-milestone spec in the behaviour test app: both features work, tests were written first, a reviewer ran for each, and nothing was pushed. [e2e]
+
+**Failing and repairing**
+
+- [ ] AC5: A failing check starts a repair that receives the failing output. After 2 failed repairs the run stops, and no later milestone starts. [unit]
+- [ ] AC6: After a failure, the side branch holds the committed and uncommitted work, the run's branch is at the last good milestone, and the tree is clean. [unit]
+- [ ] AC7: A change to permissions, hooks, skills, the reviewer or the check commands stops the run without a repair. [unit]
+- [ ] AC8: Removed or skipped tests, and checks that passed only the second time, appear as warnings. [unit]
+
+**Decisions and packages**
+
+- [ ] AC9: A session that needs a big decision stops the run without a repair, and the question and its suggestion are in the summary. [unit]
+- [ ] AC10: Small decisions are in the spec's Decision log as `agent (unattended)` and come first in the summary. [unit]
+- [ ] AC11: A session may install the packages under "Approved packages" and no others. An unapproved name in `package.json` stops the run, however it got there. [unit]
+- [ ] AC12: Refused commands are listed with the line that would allow them. [unit]
+- [ ] AC13: A real agent given a milestone that needs an unapproved data model change stops and asks for it. [e2e]
+
+**Limits, stopping and continuing**
+
+- [ ] AC14: A session over its time limit is stopped with everything it started, and counts as a failed try. [unit]
+- [ ] AC15: At a usage limit the run waits and goes on with the same milestone, without using a repair. When the reset falls outside the run's time, or isn't known, it stops. [unit]
+- [ ] AC16: An expired sign-in stops the run with the command to sign in, and doesn't use up repairs. [unit]
+- [ ] AC17: Ctrl+C leaves no processes behind, a clean tree and a run that can be continued. [unit]
+- [ ] AC18: The same command continues at the first milestone that isn't done, also after the user changed the spec. Finished milestones aren't built again. [unit]
+- [ ] AC19: Two runs can't work in one folder at the same time, and a lock left by a crash doesn't block the next one. [unit]
+
+**Final review and report**
+
+- [ ] AC20: After the last milestone a reviewer gets the whole branch. Its blockers and should-fixes get one round of fixes, and every check runs again. [unit]
+- [ ] AC21: If those fixes break a check, the branch goes back and the findings are in the report. [unit]
+- [ ] AC22: The report is written for every ending (done, failed, needs you, stopped) and has the parts listed under States and UX. Text from agents can't run as code. [unit]
+
+**The skill**
+
+- [ ] AC23: Asked in plain words to build a whole spec, the agent answers with the `/build-spec` command and doesn't start it. [e2e]
+- [ ] AC24: On a spec with a planted gap, `/build-spec` asks about it before it prints the command. With a spec that isn't approved, it points to `/interview`. [e2e]
+
+**Codex and plugins**
+
+- [ ] AC25: Every unit criterion from AC1 to AC22 also passes with the fake `codex`, and AC4 passes with the real one. [unit, e2e]
+- [ ] AC26: The Claude Code and Codex plugins contain the skill and the script, and the command the skill prints works in an app that was set up by the plugin. [unit, e2e]
+
+**Before release**
+
+- [ ] AC27: One real spec with at least 4 milestones runs in the maintainer's own app, and meets the success signal above. [manual]
+
+## Milestones
+
+Tracer bullets: milestone 1 is the thinnest run that really works. Every milestone is one `/build` and leaves the template working. None is marked `‖`: they nearly all touch the script.
+
+| #   | Step                                                                                                                                                                                                                 | Satisfies  | Tests that prove it                                                    | Depends on |
+| --- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------- | ---------------------------------------------------------------------- | ---------- |
+| 1   | **A run that goes well.** Start conditions, branch, one session per milestone, the script's own checks, summary in the terminal. Stops at the first failure. Checks assumptions 1 to 4 below in a real session first | AC1–AC4    | Fake-agent tests; new behaviour case `spec`                            | —          |
+| 2   | **Failing safely.** Repairs, side branch, back to the last good milestone, protected files, warnings                                                                                                                 | AC5–AC8    | Fake-agent tests in a real temporary git repo                          | 1          |
+| 3   | **Decisions and packages.** Small and big decisions, approved packages (script, spec template, `grilling`), refused commands                                                                                         | AC9–AC13   | Fake-agent tests; new behaviour case `spec-blocked`                    | 2          |
+| 4   | **Limits, stopping and continuing.** Time limits, usage limit, sign-in, Ctrl+C, continue, `--from`, lock, keeping awake                                                                                              | AC14–AC19  | Fake-agent tests with short limits                                     | 2          |
+| 5   | **Final review and report.** Review of the whole branch, one round of fixes, HTML report with screenshots                                                                                                            | AC20–AC22  | Fake-agent tests; report opened in a browser in light, dark and narrow | 3, 4       |
+| 6   | **The `/build-spec` skill.** Finds gaps, prints the command. AGENTS.md, guide, README, and `/interview` mentions it when it hands off                                                                                | AC23, AC24 | Behaviour cases; template check                                        | 4          |
+| 7   | **Codex.** Its own way of starting, reading the record, permissions and limits                                                                                                                                       | AC25       | The same tests with a fake `codex`; case `spec` with the real one      | 5, 6       |
+| 8   | **Plugins.** The skill and script in the Claude Code and Codex plugins                                                                                                                                               | AC26       | Plugin tests; one real run in an app set up by each plugin             | 7          |
+
+AC27 comes after milestone 5 at the earliest, and before the release.
+
+## Risks and assumptions
+
+**Risks**
+
+- **An early mistake spreads.** A milestone can pass every check and still be wrong. The gap questions before the run and the final review reduce this, and the report puts the agent's own decisions first.
+- **The name can be misread** as "write a spec", which is `/interview`. The skill's description has to say "build every milestone of an approved spec", and it points to `/interview` when there's no approved spec.
+- **A command missing from the allow list stops a milestone.** This will be the most common early problem in older apps, so the report has to say exactly what to add.
+- **It uses a lot of quota,** including the next usage window when it waits.
+- **Checks can't prove that a session behaved well,** only that the result passes. The protected files and the test warnings cover the known ways to cheat.
+
+**Assumptions, unverified until a real run**
+
+1. A Claude Code session started with `--json-schema` and `--output-format stream-json` puts its structured answer in the last event. Breaks at: milestone 1.
+2. With `--permission-prompts none`, a command that git-guard wants to ask about is refused and the session goes on. Breaks at: milestone 1.
+3. The last event lists the commands that were refused. Breaks at: milestone 1, needed in 3.
+4. `/build` started by name in a headless session follows all its steps, including the reviewer. The behaviour tests saw this for a plain request, not for a spec milestone. Breaks at: milestone 1.
+5. An allow rule for `npm install zod` doesn't also allow `npm install zod other`. Breaks at: milestone 3. The `package.json` check covers it either way.
+6. At a usage limit, the session's record says when it resets. The documentation says so; nobody has seen it here. Breaks at: milestone 4.
+7. `claude auth status` gives the date the sign-in expires (seen in 2.1.354). Breaks at: milestone 4.
+8. Codex's record says that a subagent ran, but not which one (seen in 0.180.0), so there the reviewer check is weaker. Breaks at: milestone 7.
+
+## Decision log
+
+<!-- prettier-ignore -->
+| #   | Question | Decision | Decided by |
+| --- | -------- | -------- | ---------- |
+| 1 | What makes a run a success? | A trustworthy branch: every milestone marked done passed checks, browser tests and review. Stopping early is fine; claiming too much is not. | user |
+| 2 | What drives the run? | A Node script that starts one new headless session per milestone, each running `/build`, and checks the results itself. | user |
+| 3 | Parallel `‖` milestones? | Not in this version. One at a time; parallel can be a second spec. | user |
+| 4 | Which agents? | Claude Code from milestone 1; a later milestone in this spec adds Codex. | user |
+| 5 | Where does the work happen? | A new branch in the folder the user starts it in. No worktree of its own. Never pushes, never touches main. | user |
+| 6 | When is a milestone done? | When the script has checked it: it reruns all checks and the browser tests, finds new commits and a clean tree, and the session's record shows a reviewer ran. One review of the whole branch at the end. | user |
+| 7 | A milestone fails after its repairs? | Stop. The branch ends at the last good milestone, the failed work is kept separately, and the report says why. | user |
+| 8 | Something the spec doesn't settle? | Small and easy to undo: pick the simplest, record it in the Decision log as the agent's, list it first in the report. Stop for data model, permissions, security, a new significant dependency, or anything that contradicts the spec. | user |
+| 9 | How many repairs per milestone? | 2, each a new session that gets the failing output. A flag changes it. | user |
+| 10 | The plan's usage limit is reached mid-run? | Wait for the reset if it falls within the run's total time, then go on with the same milestone. Otherwise stop, ready to continue. | user |
+| 11 | What may sessions do without approval? | File edits and the commands on the project's allow list. Everything else is refused, and the report names what was refused. | user |
+| 12 | Time limits? | 90 minutes per session, 8 hours per run. Flags change both. When time is up it stops cleanly and can be continued. | user |
+| 13 | How does the user start it? | A skill only the user can start reads the whole spec, asks about every gap, checks the setup and prints one terminal command. The script runs in the user's own terminal, because a command inside a Claude Code session is stopped after 2 hours at most. | user |
+| 14 | Name? | `/build-spec`, and `scripts/build-spec.mjs`. | user |
+| 15 | New packages? | The spec lists them under "Approved packages". The script allows installing exactly those names. Any other package still stops the run. | user |
+| 16 | What is left at the end? | One local HTML page, not committed: milestones, the agent's decisions, why it stopped, check results and screenshots. The terminal prints a short version. | user |
+| 17 | Findings of the final review? | One session fixes blockers and should-fixes, the script reruns every check, and the rest goes in the report. If the fixes break a check, they're undone. | user |
+| 18 | Plugins? | Yes, as the last milestone, for Claude Code and Codex. Until then the plugin build leaves the skill out. | user |
+| 19 | What proof is needed? | A fake agent in CI for every rule, a small real run in the behaviour tests, and one real spec in the maintainer's own app before release. | user |
+| 20 | Which model? | The user's own, with a flag. The report shows which one ran and what it used. | user |
+| 21 | Where are the run's files kept? | In the project's git folder, so they can't be committed and no tool trips over them. | agent |
+| 22 | How does the user continue a run? | With the same command. It starts at the first milestone that isn't done. | agent |
+| 23 | May a session change permissions, hooks, skills or check commands? | No. The script stops the run. Otherwise a session could make its own checks pass. | agent |
+| 24 | Tests that were removed or skipped? | A warning, not a stop, because removing a test is sometimes right. | agent |
+| 25 | Must the checks pass before the run starts? | Yes. Otherwise nobody can tell what the run broke. | agent |
+| 26 | Limit for one check? | 30 minutes. | agent |
+| 27 | Where does this spec live? | Here, listed as template-only. Its criteria and next step aren't copied into the empty app forms. | agent |
+
+## Open questions
+
+None.
