@@ -19,10 +19,15 @@ Idea: $ARGUMENTS
    - Pin the runtime: `.nvmrc` (or equivalent), `engines` in package.json, and the same version in CI. Resolve dependency conflicts by matching versions to the pinned runtime, never with `--force` or `--legacy-peer-deps`.
    - **Keep this project's AGENTS.md and CLAUDE.md.** Some scaffolders write their own (`create-next-app` does). Add what theirs says to the end of ours, with any `BEGIN`/`END` marker comments intact, because the framework rewrites the text between them. CLAUDE.md stays a one-line import of AGENTS.md.
    - **Framework docs:** if the scaffold ships agent instructions or bundled docs, read them now. Add each trap that affects this app to **Gotchas** in docs/architecture.md (e.g. caching defaults, renamed APIs, generated types). For React, add: e2e runs a production build, so StrictMode's double mount never happens there; after changing effect cleanup around an imperative library, check it once on the dev server with no console errors.
-5. **Testing setup.** Start from `docs/reference/e2e-nextjs-sqlite/` (a verified harness; its README says what to adapt). For another stack, keep the same guarantees and translate the code. **After copying, delete `docs/reference/e2e-nextjs-sqlite/` from the project:** its placeholder imports break typecheck. Keep `docs/reference/deploy-wizard.sh` for `/deploy`.
+5. **Testing setup.** Start from the reference harness that fits; each has a README that says where files go and what to adapt, and each is tested weekly on the latest framework:
+   - Next.js, or another app with a server and a database: `docs/reference/e2e-nextjs-sqlite/`
+   - Vite with its data in the browser (IndexedDB): `docs/reference/e2e-vite-indexeddb/`
+   - Another stack: keep the same guarantees and translate the code from the closer one.
+
+   **After copying, delete both folders from the project:** their placeholder imports break typecheck. Keep `docs/reference/deploy-wizard.sh` for `/deploy`. The harness has:
    - Unit tests with the stack's standard runner.
    - **Browser tests with Playwright** (`@playwright/test`): `playwright.config` uses `webServer` to build and start the app on a dedicated port with an env var pointing at a **fresh temporary database per run**, and `reuseExistingServer: false`. Add `e2e/fixtures.ts` with two **automatic** fixtures (`{ auto: true }`): one resets the database before every test and exposes it for seeding, the other fails any test whose page logs a console error. Add delete-the-temp-database cleanup in `globalTeardown`. Add a smoke test: the home page loads with one h1, and a test that shows the page reads live data (seed it, reload, see the change). Install browsers with `npx playwright install chromium`; if that download is blocked, use an installed Chrome (`channel: "chrome"`) and record it in Gotchas.
-   - **Client-side database (e.g. a Vite SPA with IndexedDB):** the db fixture has to reach the data through test hooks the app installs on `window` (e.g. `window.__e2e`) in an e2e build. If those hooks are installed after a dynamic `import()`, they can arrive after `load`, and calling them straight after `page.goto` fails intermittently. Before every hook call, also after a test reloads the page, wait for them with `await page.waitForFunction(() => window.__e2e !== undefined, null, { timeout: 5_000 })`, and turn a timeout into an "is this an e2e build?" error.
+   - **Data in the browser:** there's no server database, so the db fixture resets and seeds through test hooks the app installs on `window` in e2e builds only, and waits for them before every call.
    - **Prove the harness can fail:** temporarily break something the smoke test covers, confirm it goes red, then restore it.
    - **Formatting and pre-commit:** follow `docs/reference/pre-commit/README.md`.
      - Add Prettier with `format`, `format:check` and a `check` that includes `format:check`.
@@ -31,6 +36,7 @@ Idea: $ARGUMENTS
      - Run `npm run format` once.
    - **Seed data:** `npm run db:seed` fills a database with realistic sample data **using the app's own migrations** (a script that imports the db module), so it works on a brand-new database. The seed module exports one helper per main entity (like `addBook`) for tests to create records with.
    - **Screenshots:** `npm run screens -- <path> <name> [--seed]` (the reference `screens.mjs`, in `scripts/`), which `/build` uses to save screenshots for the reviewer.
+
 6. **Wire up the workflow:**
    - Record where the app came from at the top of AGENTS.md: `Template: <template repo URL> v<contents of VERSION>`. Ask for the URL if the git remote doesn't show it. `/template-sync` and `/retro` use this line.
    - **Remove the template's own files**, listed under `templateOnly` in `template.json` (its README, contributor docs, template CI, template tests and checks, `VERSION`, which you just recorded, and `template.json` itself). Write a short README for the app instead: what it is, how to run it (the Commands), and "Built with <template URL>".

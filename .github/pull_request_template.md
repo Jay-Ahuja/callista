@@ -8,7 +8,8 @@
 
 - [ ] Tried in a real app (which one, and what happened)
 - [ ] `node scripts/template/check.mjs` and `node --test tests/template/*.test.mjs` pass
-- [ ] If `docs/reference/` changed: `bash tests/template/harness-smoke.sh` passes
+- [ ] If `docs/reference/` changed: `bash tests/template/harness-smoke.sh` and `bash tests/template/harness-smoke-vite.sh` pass
+- [ ] If AGENTS.md, a skill or the reviewer changed: `node tests/template/behaviour/run.mjs` passes in each agent you have
 - [ ] A test or check would fail without this change (or: why that isn't possible)
 
 ## Release

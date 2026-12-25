@@ -35,6 +35,18 @@ The same git-guard hook runs in both (`.codex/hooks.json`, `.agents/hooks.json`)
 
 You can also approve a single run with `/review-integrate merge`.
 
+## Second review by the other agent
+
+A different model can catch what the first one missed. `/build` can ask Codex to review what Claude Code built, or the other way round.
+
+- [ ] After its own reviewer, `/build` also runs `scripts/cross-review.mjs`. _(Off by default: **it sends your code to the other agent's company,** and uses that account's quota. Both agents must be installed and signed in.)_
+
+For a single run, ask for it: "and have Codex review it".
+
+- **It can't change your project.** The other agent works in a throwaway copy, without a remote, that is deleted afterwards.
+- **The copy has** your code and uncommitted work. **It leaves out** ignored files and uncommitted changes to `.env` files. A `.env` file you committed is in it.
+- **What it can read:** Claude Code gets no shell, only tools that read files inside the copy. Codex can't write anything, but it can read any file your account can, as it always can.
+
 ## Instructions only (not enforced)
 
 - "Only the user starts `/deploy`" and the other skills listed in AGENTS.md. Claude Code and Codex don't offer these skills to the agent, but it could still open the file. Each of these skills starts with a line telling an agent that opened it by itself to stop. Pushing, merging and deploying ask you either way.
