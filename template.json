@@ -19,7 +19,7 @@
     "CHANGELOG.md",
     "LICENSE"
   ],
-  "removedAtBootstrap": ["docs/reference/e2e-nextjs-sqlite/"],
+  "removedAtBootstrap": ["docs/reference/e2e-nextjs-sqlite/", "docs/reference/e2e-vite-indexeddb/"],
   "managed": [
     ".claude/skills/",
     ".claude/agents/",
@@ -35,6 +35,7 @@
     "scripts/template-sync.mjs",
     "scripts/template-pr.mjs",
     "scripts/agent-files.mjs",
+    "scripts/cross-review.mjs",
     ".codex/hooks.json",
     ".codex/config.toml",
     ".agents/hooks.json",

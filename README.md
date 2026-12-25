@@ -145,13 +145,13 @@ The [guide](docs/GUIDE.md) covers every command.
 
 Callista is for one developer starting a new app. For an existing codebase, [OpenSpec](https://github.com/Fission-AI/OpenSpec) is a better fit.
 
-The tested stack is Next.js, TypeScript, SQLite, Vitest and Playwright, deployed on Vercel. Other stacks use the same commands and rules, but their setup is not tested here.
+Two setups are tested every week on the latest versions, both with TypeScript, Vitest and Playwright: Next.js with SQLite, and Vite with the data in the browser. Other stacks use the same commands and rules, but their setup is not tested here.
 
-| Agent       | How far it has been tested                                                                           |
-| ----------- | ---------------------------------------------------------------------------------------------------- |
-| Claude Code | Used to build real apps, including Hanzi Writer                                                      |
-| Codex       | Protections, skills and the reviewer checked in real sessions. No app built from start to finish yet |
-| Antigravity | Not tested. Set up from its documentation                                                            |
+| Agent       | How far it has been tested                                                                                                  |
+| ----------- | --------------------------------------------------------------------------------------------------------------------------- |
+| Claude Code | Used to build real apps, including Hanzi Writer. Passed all six [behaviour tests](docs/GUIDE.md#what-each-agent-really-did) |
+| Codex       | Passed all six [behaviour tests](docs/GUIDE.md#what-each-agent-really-did). No app has been built start to finish           |
+| Antigravity | Not tested. Set up from its documentation                                                                                   |
 
 ## Contributing
 

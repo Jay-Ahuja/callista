@@ -34,7 +34,7 @@ Work like `/build`: test-first, one fix at a time, a local commit for each, and 
 - `.env.example` lists every variable with a comment and **no real values**. The app fails fast at startup with a clear message when one is missing.
 - **Live smoke tests:**
   - Tag the tests that are safe to run against production with `@live`: read-only or self-cleaning, with no seeding through the db fixture.
-  - Make the Playwright config skip `webServer` when `E2E_BASE_URL` is set (see `docs/reference/e2e-nextjs-sqlite/playwright.config.ts`).
+  - Make the Playwright config skip `webServer` when `E2E_BASE_URL` is set (the template's reference configs already do).
   - Confirm `E2E_BASE_URL=http://localhost:<port> npm run e2e -- --grep @live` passes against a locally started production build.
 - Update the AGENTS.md Commands: "Deploy: push to main (with approval)" and "Live smoke test: `E2E_BASE_URL=<url> npm run e2e -- --grep @live`".
 
