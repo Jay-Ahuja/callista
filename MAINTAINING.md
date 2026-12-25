@@ -40,8 +40,10 @@ Tags matter: `/template-sync` uses them to compare versions. Never move or delet
 
 Check these before telling anyone to install one:
 
-- **No agent session has run with these builds.** The behaviour tests use the template's files, not a plugin.
-- **Codex:** that typing `$callista:build` starts the skill. Codex lists it under that name.
+- **Only one small app has been built with each of the Claude Code and Codex plugins** (2026-12-24, Claude Code 2.1.354 and codex-cli 0.180.0): setup and one milestone, each checked from a fresh clone. The behaviour tests still use the template's files, not a plugin.
+- **Installing from GitHub, and updating.** Those runs used a local copy.
+- **Codex's own screen:** trusting the folder, approving git-guard with `/hooks` and answering permission prompts. Those runs used `codex exec`, which can't ask.
+- **The other skills in a plugin:** `/polish`, `/debug`, `/deploy`, `/retro` and parallel mode.
 - **Antigravity:** everything. In particular, a plugin's hook runs from the plugin's folder, so git-guard learns the project's folder only from `cwd` in the hook's input. The documentation doesn't say that field is there. Without it, git-guard refuses to delete anything in the project by its full path.
 
 ## Things to watch
