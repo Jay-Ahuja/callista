@@ -71,9 +71,10 @@ process.on("exit", () => {
 });
 for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(signal, () => stop("It was stopped."));
 const copy = path.join(temp, path.basename(project));
-git(project, "clone", "--quiet", "--no-hardlinks", project, copy);
+git(project, "clone", "--quiet", "--no-hardlinks", "--no-checkout", project, copy);
 git(copy, "remote", "remove", "origin");
-// The last commit is there now. Add what Git says has changed since, not the files themselves: those can differ from
+git(copy, "read-tree", "HEAD");
+// Start from the last commit. Add what Git says has changed since, not the files themselves: those can differ from
 // what's stored without being a change (line endings, filters, submodules, sparse checkouts).
 const list = (...a) =>
   git(project, ...a, "-z")
@@ -84,6 +85,8 @@ const secret = (f) => /^\.env(\.|$)/.test(path.basename(f)) && !f.endsWith(".exa
 const DIFF = ["diff", "--no-color", "--no-ext-diff", "--no-textconv", "--no-renames", "--no-relative"].concat(
   "--src-prefix=a/",
   "--dst-prefix=b/",
+  "--submodule=short",
+  "--unified=3",
 );
 const patch = path.join(temp, "uncommitted.patch");
 const secrets = list("diff", "--name-only", "--no-renames", "HEAD").filter(secret);
@@ -97,13 +100,16 @@ git(
   ".",
   ...secrets.map((f) => `:(exclude,literal)${f}`),
 );
-if (fs.statSync(patch).size) git(copy, "apply", "--index", "--whitespace=nowarn", patch);
+// In the index first, then the files: a rename that only changes capitals fails the other way round on macOS.
+if (fs.statSync(patch).size) git(copy, "apply", "--cached", "--whitespace=nowarn", patch);
+git(copy, "checkout", "--quiet", "--", ".");
 for (const f of list("ls-files", "--others", "--exclude-standard").filter(
   (f) => !secret(f) && !f.endsWith("/"),
 )) {
-  fs.mkdirSync(path.dirname(path.join(copy, f)), { recursive: true });
-  // recursive: or a link to a folder is refused. "/" at the end, skipped above, is another repository inside this one.
-  fs.cpSync(path.join(project, f), path.join(copy, f), { recursive: true, verbatimSymlinks: true });
+  const [from, to] = [path.join(project, f), path.join(copy, f)];
+  fs.mkdirSync(path.dirname(to), { recursive: true });
+  if (fs.lstatSync(from).isSymbolicLink()) fs.symlinkSync(fs.readlinkSync(from), to);
+  else fs.copyFileSync(from, to);
 }
 git(copy, "add", "--all"); // so the diff shows new files too
 // The change goes in files, so the agent needs no shell to see it.
@@ -150,8 +156,12 @@ const reply = (
 ).trim();
 if (status !== 0) stop(`${agent} stopped with an error:\n${(stderr || reply).trim().slice(-1500)}`);
 // It has to start a line and make a choice: "I can't give a verdict" and "Verdict: ship or fix first" don't count.
-if (!/^(\d+\.)?[^a-z0-9\n]*verdict\b[^a-z0-9]*(ship|fix first)\b(?![ \t*_]*(\/|or\b))/im.test(reply))
-  stop(`${agent} gave no verdict. It said:\n${reply.slice(-1500)}`);
+if (
+  !/^[^a-z\n]*(final |overall )?verdict\b[^a-z0-9]*(ship|fix[ -]first)\b(?![ \t*_`"']*(\/|or\b))/im.test(
+    reply,
+  )
+)
+  stop(`${agent} gave no verdict. It said:\n${reply}`);
 console.log(
   `Second review, by ${agent} (${version.stdout.trim()}), of everything since ${base}:\n\n${reply}`,
 );
