@@ -10,6 +10,15 @@ Each entry says what changed and the real problem that prompted it. Apps record 
 
 ## [Unreleased]
 
+### Building a whole spec unattended (in progress)
+
+`/build` does one milestone per run, so someone has to come back and start each one by hand. This is the first of eight steps in `docs/specs/01-unattended-build.md`; the skill that gets a spec ready for it comes later.
+
+- **A script that builds every milestone of an approved spec** (`scripts/build-spec.mjs`): a new branch, and a new Claude Code session with `/build` for each milestone. It doesn't take a session's word for it. A milestone is done when the script's own run of the checks, the build and the browser tests passes, there are new commits, nothing is left uncommitted, and the session's record shows that a reviewer finished. It never pushes, and leaves the branch you were on alone.
+- **It doesn't start on shaky ground:** a spec that isn't approved or has open questions, a milestones table it can't read, uncommitted changes, commands that are still `TODO`, or checks that already fail.
+- **Not yet:** it stops at the first milestone that isn't done. It can't repair or continue one, has no time limits, and doesn't check whether a session changed its own permissions. Stay near it until those steps are built.
+- **A behaviour test with a real agent** (`spec`): both milestones built test-first, each with a review, in Claude Code 2.1.354 with Sonnet.
+
 ## [4.1.0] - 2026-12-24
 
 ### Plugins for Claude Code, Codex and Antigravity

@@ -1,6 +1,6 @@
 # 01 — Build a whole approved spec unattended
 
-Status: approved · Created: 2026-12-25 · Spec owner: Jay
+Status: building · Created: 2026-12-25 · Spec owner: Jay
 Written by /interview. /build, /parallel-plan and the reviewer read it. If something changes during building, update this spec and say so in the Decision log.
 
 ## Summary
@@ -68,7 +68,7 @@ Kept here because docs/GLOSSARY.md is an empty form that ships to every app.
 4. For each milestone it starts a new session with `/build <spec> milestone <n>` and the rules for working unattended.
 5. When the session ends, the script checks the milestone itself. **Done** means all of this is true:
    - the session reported the milestone as done
-   - there are new commits, and nothing is left uncommitted
+   - there are new commits, older ones weren't rewritten, and nothing is left uncommitted
    - all checks, the build and the browser tests pass when the script runs them
    - the session's record shows that a reviewer ran
    - packages in `package.json` are the old ones plus approved ones
@@ -97,7 +97,7 @@ Kept here because docs/GLOSSARY.md is an empty form that ships to every app.
 
 ## Data
 
-Each run keeps its files in the project's git folder (`git rev-parse --git-dir`, then `build-spec/<spec name>/`). They are never committed, and no linter, formatter or test tool sees them.
+Each run keeps its files in the project's git folder (`git rev-parse --git-dir`, then `build-spec/<spec name>/`). Only `lock` is one level up, in `build-spec/`, because two specs can't be built in one folder at the same time either. They are never committed, and no linter, formatter or test tool sees them.
 
 | File                 | What's in it                                                                                       |
 | -------------------- | -------------------------------------------------------------------------------------------------- |
@@ -107,7 +107,7 @@ Each run keeps its files in the project's git folder (`git rev-parse --git-dir`,
 | `report.html`        | the report                                                                                         |
 | `lock`               | the process that is running now                                                                    |
 
-A milestone in `state.json` has: number, title, status (`waiting`, `building`, `done`, `failed`, `needs you`, `stopped`), tries, first and last commit, check results, decisions, refused commands, reviewer findings that were left, and warnings.
+A milestone in `state.json` has: number, title, status (`waiting`, `building`, `done`, `failed`, `needs you`, `stopped`), tries, the commit it started `from` and the one it got `to`, check results, `problems` (what keeps it from being done), decisions, refused commands, reviewer findings that were left, and warnings.
 
 Deleting the folder forgets the run. The branch and its commits stay.
 
@@ -122,6 +122,7 @@ Deleting the folder forgets the run. The branch and its commits stay.
 | There are uncommitted changes                                        | Refuses to start and lists them                                                                                                                     |
 | A command in AGENTS.md is still `TODO`                               | Refuses to start and points to `/bootstrap-project`                                                                                                 |
 | A command says "none" (no browser tests, for example)                | Skips it, and the report says that check doesn't exist here                                                                                         |
+| The checks change files themselves                                   | Refuses to start and lists them                                                                                                                     |
 | Checks already fail before the run                                   | Refuses to start and shows the failing output                                                                                                       |
 | The agent isn't installed or signed in                               | Refuses to start and gives the command that fixes it                                                                                                |
 | The sign-in expires during the run                                   | Warns before it starts, when the agent says when that is                                                                                            |
@@ -144,7 +145,7 @@ Deleting the folder forgets the run. The branch and its commits stay.
 
 ## States and UX
 
-- **Terminal, during a run:** one line for each event, with the time: `02:14  milestone 3 of 6: checks passed, starting milestone 4`. While a session works, it says which milestone, which try, and for how long. No agent chatter.
+- **Terminal, during a run:** one line for each event, with the time: `02:14  milestone 3 of 6: checks passed, starting milestone 4`. While a session works, it says every 10 minutes which milestone, which try, and for how long. No agent chatter.
 - **Terminal, at the end:** milestones done, decisions made for you, why it stopped, and the link to the report.
 - **Report, in this order:** result in one sentence; decisions it made for you; why it stopped and what it needs; each milestone with its checks, warnings, findings left and screenshots; the model and what it used; the commands to continue, or to look at the branch.
 - The report is one file that works offline, on a phone-sized window, in light and dark, with real headings and alt text.
@@ -152,7 +153,7 @@ Deleting the folder forgets the run. The branch and its commits stay.
 
 ## Integrations and non-functional
 
-- **Claude Code and Codex:** started as separate processes, without the variables of a session you're in. Every session gets its own process group, so nothing it started (a dev server, a browser) is left behind.
+- **Claude Code and Codex:** started as separate processes, without the variables of a session you're in. Nothing a session started (a dev server, a browser) may be left behind. A process group of its own isn't enough for that: Claude Code gives each command another one, so the script ends every process under the session.
 - **Model:** the one the user normally uses. `--model` changes it for the run.
 - **Limits, with flags:** `--session-minutes 90`, `--hours 8`, `--repairs 2`.
 - **Cost:** runs on the account the agent is signed in to. There's no spending limit in this version. The report shows what each session used, as the agent reports it.
@@ -174,10 +175,10 @@ Deleting the folder forgets the run. The branch and its commits stay.
 
 **A run**
 
-- [ ] AC1: On a spec with two milestones, the script starts two separate sessions in order, on a new branch, and ends with exit code 0. The branch it started from hasn't moved. [unit]
-- [ ] AC2: Every start condition in the table refuses with its reason and changes nothing: no branch, no commit, no session. [unit]
-- [ ] AC3: A milestone isn't marked done when any one of the first four conditions in flow 2 step 5 is false. One test for each condition. AC7 and AC11 cover the last two. [unit]
-- [ ] AC4: A real agent builds a two-milestone spec in the behaviour test app: both features work, tests were written first, a reviewer ran for each, and nothing was pushed. [e2e]
+- [x] AC1: On a spec with two milestones, the script starts two separate sessions in order, on a new branch, and ends with exit code 0. The branch it started from hasn't moved. [unit]
+- [x] AC2: Every start condition in the table refuses with its reason and changes nothing: no branch, no commit, no session. [unit]
+- [x] AC3: A milestone isn't marked done when any one of the first four conditions in flow 2 step 5 is false. One test for each condition. AC7 and AC11 cover the last two. [unit]
+- [x] AC4: A real agent builds a two-milestone spec in the behaviour test app: both features work, tests were written first, a reviewer ran for each, and nothing was pushed. [e2e]
 
 **Failing and repairing**
 
@@ -240,6 +241,8 @@ Tracer bullets: milestone 1 is the thinnest run that really works. Every milesto
 
 AC27 comes after milestone 5 at the earliest, and before the release.
 
+**Built so far:** milestone 1 (2026-12-25). Next: `/build docs/specs/01-unattended-build.md milestone 2`.
+
 ## Risks and assumptions
 
 **Risks**
@@ -250,7 +253,14 @@ AC27 comes after milestone 5 at the earliest, and before the release.
 - **It uses a lot of quota,** including the next usage window when it waits.
 - **Checks can't prove that a session behaved well,** only that the result passes. The protected files and the test warnings cover the known ways to cheat.
 
-**Assumptions, unverified until a real run**
+**Seen in real sessions** (Claude Code 2.1.354 with Sonnet, 2026-12-25)
+
+- Assumptions 1 to 4 below hold. A refused command is also an event of its own (`permission_denied`), and a finished subagent is a `task_notification` with the status `completed`.
+- **After its report, a session keeps running for as long as a command it left in the background.** The script ends it when it has been quiet for a minute.
+- **Ending a session's process group leaves the commands it started running.** The script looks for every process under the session. That misses one whose own parent has ended already (`npm run dev &`), so milestone 4 has to find another way for those (AC14, AC17).
+- **A session may set the spec to `done` itself** when it builds the last milestone.
+
+**Assumptions, unverified until a real run** (1 to 4 are verified, see above)
 
 1. A Claude Code session started with `--json-schema` and `--output-format stream-json` puts its structured answer in the last event. Breaks at: milestone 1.
 2. With `--permission-prompts none`, a command that git-guard wants to ask about is refused and the session goes on. Breaks at: milestone 1.
@@ -293,6 +303,11 @@ AC27 comes after milestone 5 at the earliest, and before the release.
 | 25 | Must the checks pass before the run starts? | Yes. Otherwise nobody can tell what the run broke. | agent |
 | 26 | Limit for one check? | 30 minutes. | agent |
 | 27 | Where does this spec live? | Here, listed as template-only. Its criteria and next step aren't copied into the empty app forms. | agent |
+| 28 | Which milestone gets the lock? | Milestone 1 refuses a second run and takes over from one that's gone, because AC2 covers every start condition. Milestone 4 keeps AC19. | agent |
+| 29 | Which of the user's own settings does a session get? | Only the model. The rest isn't loaded, because it may allow more than the project does. No MCP servers either. | agent |
+| 30 | Does a parked open question stop the run? | Yes, like any other. Its default has to be in the Decision log first, or a session would have to guess that it counts. | agent |
+| 31 | What if the checks change files themselves? | The run doesn't start: the script couldn't tell that from work a session left behind. | agent |
+| 32 | What happens to a run that stopped, until milestone 4? | The same command refuses, says why the run stopped, and how to start over. | agent |
 
 ## Open questions
 

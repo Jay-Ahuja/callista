@@ -101,7 +101,7 @@ function milestones(markdown) {
       cells: l.text
         .replace(/^\|/, "")
         .split(/(?<!\\)\|/) // a \| is part of the text
-        .map((cell) => cell.trim()),
+        .map((cell) => cell.trim().replaceAll("\\|", "|")),
     }));
   const unreadable = ({ line, text }, why) =>
     stop(`Can't read the milestones: ${spec}:${line} ${why}\n  ${text}`);

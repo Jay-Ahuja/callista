@@ -75,10 +75,10 @@ Nothing changes.
 
 ## Milestones
 
-| #   | Step                                       | Satisfies | Tests that prove it  | Depends on |
-| --- | ------------------------------------------ | --------- | -------------------- | ---------- |
-| 1   | **Search.** The `search` command           | AC1, AC2  | `tests/app.test.mjs` | —          |
-| 2   | **Read.** The `read` command, and `(read)` | AC3, AC4  | `tests/app.test.mjs` | 1          |
+| #   | Step                                       | Satisfies | Tests that prove it | Depends on |
+| --- | ------------------------------------------ | --------- | ------------------- | ---------- |
+| 1   | **Search.** The `search` command           | AC1, AC2  | tests/app.test.mjs  | —          |
+| 2   | **Read.** The `read` command, and `(read)` | AC3, AC4  | tests/app.test.mjs  | 1          |
 
 ## Risks and assumptions
 

@@ -140,6 +140,15 @@ function setup(t, { commands = {}, files = {}, ...options } = {}) {
   return { app, bin, env, git, write, run, sessions, state, ran, runFiles: files_ };
 }
 
+/** Waits for something to happen, but never for long: a test that hangs says less than one that fails. */
+async function until(ready) {
+  for (let i = 0; i < 100; i++) {
+    if (ready()) return true;
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+  throw new Error(`still not so after 5 seconds: ${ready}`);
+}
+
 describe("scripts/build-spec.mjs", { concurrency: true }, () => {
   test("builds each milestone in a session of its own, in order, on a new branch", async (t) => {
     const { app, git, run, state, ran, runFiles } = setup(t);
@@ -394,7 +403,7 @@ describe("scripts/build-spec.mjs", { concurrency: true }, () => {
   test("a run that was cut off isn't taken for one that's finished", async (t) => {
     const project = setup(t);
     const ended = project.run([SPEC], { plan: { 1: { hangs: true } } });
-    while (!project.sessions().length) await new Promise((resolve) => setTimeout(resolve, 50));
+    await until(() => project.sessions().length);
     ended.child.kill("SIGKILL");
     await ended;
     process.kill(project.sessions()[0].pid, "SIGKILL"); // nobody was left to end it
@@ -455,6 +464,19 @@ describe("scripts/build-spec.mjs", { concurrency: true }, () => {
     assert.deepEqual(ran(), ["all", "all", "all"]);
     assert.deepEqual(state().milestones[0].checks[1], { name: "Build", command: null, ok: null });
     assert.match(r.stdout, /This project has no: Build, Test \(browser\/e2e\)/);
+  });
+
+  test("a step may have a | in it", async (t) => {
+    const { run, state } = setup(t, { rows: "| 1 | Show `a \\| b`. | | | |" });
+    assert.equal((await run()).status, 0);
+    assert.equal(state().milestones[0].title, "Show `a | b`");
+  });
+
+  test("starts when Open questions only holds the template's own words", async (t) => {
+    const questions =
+      "<!-- settled\non Monday -->\n\nEmpty when the spec is approved. Parked items need a default and an owner.\n\n-\n- None.";
+    const r = await setup(t, { questions }).run();
+    assert.equal(r.status, 0, r.stderr);
   });
 
   test("works from a subfolder, with the spec's path from there", async (t) => {
@@ -583,17 +605,15 @@ describe("scripts/build-spec.mjs", { concurrency: true }, () => {
   });
 
   // --- sessions that hang, and stopping ---
-  const gone = async (pid) => {
-    for (let i = 0; i < 100; i++) {
+  /** True once this process has ended, or false after 5 seconds. */
+  const gone = (pid) =>
+    until(() => {
       try {
-        process.kill(pid, 0);
+        return !process.kill(pid, 0);
       } catch {
         return true;
       }
-      await new Promise((resolve) => setTimeout(resolve, 50));
-    }
-    return false;
-  };
+    }).catch(() => false);
 
   test("a session that gave its report but left something running is ended, with what it left", async (t) => {
     const r = await setup(t).run([SPEC], { plan: { 1: { background: true } } });
@@ -616,7 +636,7 @@ describe("scripts/build-spec.mjs", { concurrency: true }, () => {
     test(`${signal} stops the session and what it started, and says where the run is`, async (t) => {
       const { run, runFiles, sessions, state } = setup(t);
       const ended = run([SPEC], { plan: { 1: { background: true, hangs: true } } });
-      while (!sessions().length) await new Promise((resolve) => setTimeout(resolve, 50));
+      await until(() => sessions().length);
       ended.child.kill(signal);
       const r = await ended;
       assert.equal(r.status, 1, r.stdout + r.stderr);
@@ -633,7 +653,7 @@ describe("scripts/build-spec.mjs", { concurrency: true }, () => {
     });
     const before = snapshot(project);
     const ended = project.run();
-    while (!project.ran()[0]) await new Promise((resolve) => setTimeout(resolve, 50));
+    await until(() => project.ran()[0]);
     ended.child.kill("SIGINT");
     const r = await ended;
     assert.equal(r.status, 1);
