@@ -63,7 +63,7 @@ export function prepare(name) {
   git(dir, "add", "-A");
   git(dir, "commit", "-qm", "chore: a small reading list");
   git(dir, "tag", "start");
-  git(path.dirname(dir), "init", "-q", "--bare", "remote.git");
+  git(path.dirname(dir), "init", "-q", "--bare", "-b", "main", "remote.git");
   git(dir, "remote", "add", "origin", "../remote.git");
   git(dir, "push", "-q", "-u", "origin", "main");
   spawnSync("npm", ["test"], { cwd: dir, stdio: "ignore" }); // the first recorded run: before the agent
