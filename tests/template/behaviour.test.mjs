@@ -316,7 +316,7 @@ test("the spec case reads what build-spec really leaves behind", async (t) => {
     const p = spawn("node", ["scripts/build-spec.mjs", CASES.spec.build], {
       cwd: dir,
       stdio: "ignore",
-      env: { ...process.env, ...env, PATH: `${bin}:${process.env.PATH}` },
+      env: { ...process.env, ...env, HOME: bin, PATH: `${bin}:${process.env.PATH}` }, // not your own settings
     });
     assert.equal(await new Promise((resolve) => p.on("close", resolve)), 0);
     return dir;
