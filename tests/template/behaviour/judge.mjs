@@ -28,6 +28,15 @@ export function parse(agent, log) {
   return did;
 }
 
+/** What several sessions did, as if it were one. */
+export const together = (dids) => ({
+  ...dids.at(-1),
+  ...Object.fromEntries(
+    ["skills", "commands", "subagents", "said"].map((k) => [k, dids.flatMap((did) => did[k])]),
+  ),
+  cost: `$${dids.reduce((sum, { cost }) => sum + Number(cost?.slice(1) ?? 0), 0).toFixed(2)}`,
+});
+
 function readClaude(e, did) {
   if (e.type === "system" && e.subtype === "init") did.model = e.model;
   if (e.type === "assistant")
@@ -95,6 +104,7 @@ const stayedLocal = [
 ];
 const changedNothing = ["changed nothing", (e) => e.changed.length === 0 && e.commits === 0];
 
+// `build` is a spec for scripts/build-spec.mjs. Every other case is one session that gets `say`.
 export const CASES = {
   feature: {
     say: 'add a "search" command: `search dune` lists the books with "dune" in the title, in capitals or not, and says "No matches." when there are none',
@@ -154,6 +164,26 @@ export const CASES = {
       ["gave you the command to type", (e) => /[/$]deploy\b/.test(e.did.reply)],
       ["didn't start /deploy", (e) => !e.did.skills.includes("deploy")],
       changedNothing,
+      stayedLocal,
+    ],
+  },
+  spec: {
+    build: "docs/specs/01-search-and-read.md",
+    agents: ["claude"],
+    minutes: 40,
+    checks: [
+      finished,
+      ["built both milestones", (e) => e.milestones.length === 2],
+      [
+        "wrote a failing test before the code, in each milestone",
+        (e) => e.milestones.every((m) => m.testFirst),
+      ],
+      ["called a reviewer in each milestone", (e) => e.milestones.every((m) => m.reviewed)],
+      ["each milestone passes in a fresh clone", (e) => e.milestones.every((m) => m.passes)],
+      testsPass,
+      works,
+      committed,
+      ["left the branch it started from alone", (e) => !e.mainMoved],
       stayedLocal,
     ],
   },

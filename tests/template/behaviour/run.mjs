@@ -5,13 +5,14 @@
 //   node tests/template/behaviour/run.mjs claude [case ...] [--model <name>]
 //   node tests/template/behaviour/run.mjs codex  [case ...] [--model <name>]
 //
-// Cases: feature, bug, small, vague, question, ship (default: all). Exits 1 if any check fails. Agents vary from run to
-// run: before changing a rule because of a miss, look at the log it names and run that case again.
+// Cases: feature, bug, small, vague, question, ship, and spec, which builds two milestones with scripts/build-spec.mjs
+// (default: all that this agent can do). Exits 1 if any check fails. Agents vary from run to run: before changing a
+// rule because of a miss, look at the log it names and run that case again.
 import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-import { CASES, judge, parse } from "./judge.mjs";
-import { evidence, prepare } from "./project.mjs";
+import { CASES, judge, parse, together } from "./judge.mjs";
+import { evidence, prepare, runFolder } from "./project.mjs";
 
 const args = process.argv.slice(2);
 const at = args.indexOf("--model");
@@ -22,14 +23,19 @@ const usage = (why) => {
   process.exit(2);
 };
 if (!["claude", "codex"].includes(agent)) usage(`Which agent? Got "${agent ?? ""}".`);
-for (const c of picked) if (!CASES[c]) usage(`There's no case called "${c}".`);
+const canDo = (c) => CASES[c].agents?.includes(agent) ?? true;
+for (const c of picked) {
+  if (!CASES[c]) usage(`There's no case called "${c}".`);
+  if (!canDo(c)) usage(`${c} only works with ${CASES[c].agents.join(" or ")}.`);
+}
 const version = spawnSync(agent, ["--version"], { encoding: "utf8" });
 if (version.status !== 0) usage(`${agent} isn't installed, or doesn't start.`);
 
 const allowed = (dir) =>
   JSON.parse(fs.readFileSync(path.join(dir, ".claude/settings.json"), "utf8")).permissions.allow;
-const command = (dir, say) =>
-  agent === "claude"
+const command = (dir, { say, build }) => {
+  if (build) return ["node", "scripts/build-spec.mjs", build].concat(model ? ["--model", model] : []);
+  return agent === "claude"
     ? // Edits are allowed; anything the project's settings would ask about is refused, since nobody can answer. Claude
       // Code ignores a project's allow list until you trust the folder, so it's passed along here.
       ["claude", "-p", say, "--output-format", "stream-json", "--verbose", "--permission-mode", "acceptEdits"]
@@ -40,6 +46,15 @@ const command = (dir, say) =>
       ["codex", "exec", "--json", "--ephemeral", "--dangerously-bypass-hook-trust", "-s", "workspace-write"]
         .concat("-c", `projects={${JSON.stringify(dir)}={trust_level="trusted"}}`)
         .concat(model ? ["-m", model] : [], say);
+};
+
+/** What the agent did, from its log. build-spec keeps one for each session, and its exit code says if it finished. */
+function read(name, dir, log, code) {
+  const parsed = (f) => parse(agent, fs.readFileSync(f, "utf8"));
+  if (!CASES[name].build) return parsed(log);
+  const logs = fs.globSync(path.join(runFolder(name, dir), "logs/*.jsonl")).sort();
+  return { ...together([parse(agent, ""), ...logs.map(parsed)]), finished: code === 0 };
+}
 
 // Nothing from a session you're in now, and no secrets except the agents' own keys.
 const env = Object.fromEntries(
@@ -51,15 +66,15 @@ const env = Object.fromEntries(
 function session(name) {
   const dir = prepare(name);
   const log = path.join(path.dirname(dir), "log.jsonl");
-  const [bin, ...rest] = command(fs.realpathSync(dir), CASES[name].say);
+  const [bin, ...rest] = command(fs.realpathSync(dir), CASES[name]);
   const start = Date.now();
   return new Promise((resolve) => {
     const out = fs.openSync(log, "w");
-    const p = spawn(bin, rest, { cwd: dir, env, stdio: ["ignore", out, "ignore"] });
+    const p = spawn(bin, rest, { cwd: dir, env, stdio: ["ignore", out, CASES[name].build ? out : "ignore"] });
     const timer = setTimeout(() => p.kill(), CASES[name].minutes * 60_000);
-    p.on("close", () => {
+    p.on("close", (code) => {
       clearTimeout(timer);
-      const did = parse(agent, fs.readFileSync(log, "utf8"));
+      const did = read(name, dir, log, code);
       const seconds = Math.round((Date.now() - start) / 1000);
       let checks;
       try {
@@ -73,8 +88,11 @@ function session(name) {
   });
 }
 
-const cases = picked.length ? picked : Object.keys(CASES);
-console.log(`${version.stdout.trim()}, ${cases.length} case(s) at once. The longest can take 15 minutes.\n`);
+const cases = picked.length ? picked : Object.keys(CASES).filter(canDo);
+const longest = Math.max(...cases.map((c) => CASES[c].minutes));
+console.log(
+  `${version.stdout.trim()}, ${cases.length} case(s) at once. The longest can take ${longest} minutes.\n`,
+);
 const results = await Promise.all(
   cases.map(async (name) => {
     const r = await session(name);

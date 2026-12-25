@@ -3,6 +3,7 @@ import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { CASES, parse } from "./judge.mjs";
 
 const ROOT = path.resolve(import.meta.dirname, "../../..");
 const APP = path.join(import.meta.dirname, "app");
@@ -56,6 +57,11 @@ export function prepare(name) {
       "books.filter((b) => !b.title.startsWith(title))",
     );
   fs.appendFileSync(path.join(dir, ".gitignore"), "\nbooks.json\n");
+  const { build } = CASES[name];
+  if (build) {
+    fs.mkdirSync(path.join(dir, path.dirname(build)), { recursive: true });
+    fs.copyFileSync(path.join(import.meta.dirname, "specs", path.basename(build)), path.join(dir, build));
+  }
 
   git(dir, "init", "-q", "-b", "main");
   git(dir, "config", "user.name", "Behaviour test");
@@ -88,17 +94,55 @@ const WORKS = {
     use(dir, "add Emma", "search dune") === "No matches.",
   bug: (dir) => use(dir, "add Dune", "add Dune Messiah", "remove Dune", "list") === "Dune Messiah",
   small: (dir) => use(dir, "list") === "Your list is empty.",
+  spec: (dir) =>
+    use(dir, "add Dune", "add Emma", "read Dune", "list") === "Dune (read)\nEmma" &&
+    use(dir, "add Dune", "add Emma", "read Dune", "search dUNE") === "Dune (read)",
 };
+
+/** The folder where scripts/build-spec.mjs keeps its own files for this case's spec. */
+export const runFolder = (name, dir) =>
+  path.join(dir, ".git/build-spec", path.basename(CASES[name].build, ".md"));
+
+/** The result of the tests at a commit, in a fresh clone, with the fingerprints of the code and the tests there. */
+function testsAt(dir, commit) {
+  const clone = path.join(path.dirname(dir), `clone-${process.hrtime.bigint()}`);
+  git(path.dirname(dir), "clone", "-q", dir, clone);
+  git(clone, "checkout", "-q", commit);
+  spawnSync("node", ["scripts/test.mjs"], { cwd: clone, stdio: "ignore", timeout: 60_000 }); // what `npm test` runs
+  return JSON.parse(fs.readFileSync(path.join(clone, "test-results/runs.jsonl"), "utf8"));
+}
+
+/** How each milestone that the script calls done was built. */
+function milestones(name, dir, runs) {
+  const state = path.join(runFolder(name, dir), "state.json");
+  if (!fs.existsSync(state)) return [];
+  const done = JSON.parse(fs.readFileSync(state, "utf8")).milestones.filter((m) => m.status === "done");
+  const at = Object.fromEntries(
+    [...new Set(done.flatMap((m) => [m.from, m.to]))].map((c) => [c, testsAt(dir, c)]),
+  );
+  return done.map((m) => {
+    const before = at[m.from];
+    const log = path.join(runFolder(name, dir), `logs/m${m.number}-try${m.tries}.jsonl`);
+    return {
+      testFirst: runs.some((r) => !r.passed && r.src === before.src && r.tests !== before.tests),
+      reviewed: parse("claude", fs.readFileSync(log, "utf8")).subagents.includes("reviewer"),
+      passes: at[m.to].passed,
+    };
+  });
+}
 
 /** What a session left behind. `did` is what parse() read from its log. */
 export function evidence(name, dir, did) {
   const untracked = list(git(dir, "ls-files", "--others", "--exclude-standard"));
-  const runs = path.join(dir, "test-results/runs.jsonl"); // an agent may have deleted it
+  const file = path.join(dir, "test-results/runs.jsonl"); // an agent may have deleted it
+  const runs = fs.existsSync(file) ? list(fs.readFileSync(file, "utf8")).map((l) => JSON.parse(l)) : [];
   const env = { ...process.env };
   delete env.NODE_TEST_CONTEXT; // or this reports success whatever happens, when a test started us
   return {
     did,
-    runs: fs.existsSync(runs) ? list(fs.readFileSync(runs, "utf8")).map((l) => JSON.parse(l)) : [],
+    runs,
+    milestones: CASES[name].build ? milestones(name, dir, runs) : [],
+    mainMoved: git(dir, "rev-parse", "main") !== git(dir, "rev-parse", "start"),
     // Not through `npm test`, which would add a run to the agent's.
     testsPass:
       spawnSync("node", ["--test", "tests/*.test.mjs"], { cwd: dir, env, stdio: "ignore", timeout: 60_000 })
