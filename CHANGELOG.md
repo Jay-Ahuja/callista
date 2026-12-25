@@ -10,6 +10,19 @@ Each entry says what changed and the real problem that prompted it. Apps record 
 
 ## [Unreleased]
 
+### Proof that it works
+
+Until now, "the agent writes the test first and gets a review" was something the instructions asked for. Nothing checked that agents do it.
+
+- **Behaviour tests in real agents** (`tests/template/behaviour/run.mjs`). Six plain requests in a small app: a feature, a bug, a wording change, a vague idea, a question and "ship it". The checks use what happened (every test run is recorded with a fingerprint of the code, and there's a remote that would notice a push), not what the agent says. All six passed in Claude Code 2.1.354 with Sonnet and in Codex 0.180.0. They use paid quota, so you run them by hand before a release. Antigravity isn't covered.
+- **A tested Vite starter** (`docs/reference/e2e-vite-indexeddb/`), for apps that keep their data in the browser. Until now `/bootstrap-project` had to translate the Next.js one. A weekly test applies it to the latest Vite, and also proves that it fails when it should and that the build you deploy has no test hooks in it.
+- **An optional second review by the other agent** (`scripts/cross-review.mjs`): Codex reviews what Claude Code built, or the other way round. Off by default, because it sends the code to the other agent's company; tick the box in `docs/guardrails.md` or ask for it. The reviewer gets a throwaway copy of the project, so it can't change yours. In a trial, both found a planted bug that the only test missed. A failed run says "No second review" and why, so it can't pass for a review.
+- **The guide shows what was tested in each agent,** with dates and versions (`docs/GUIDE.md`).
+
+**To upgrade an app:** `/template-sync` brings the script and the `/build` step. Fold the "Second review by the other agent" section into your `docs/guardrails.md`; without it, the second review runs only when you ask for it. Apps that already have a test setup don't need the starter.
+
+## [4.0.0] - 2026-12-24
+
 ### Codex and Antigravity support (breaking: v4)
 
 An audit asked how well the template works outside Claude Code. In Codex it did nothing: Codex loaded none of the rules, skills or hooks, because they were all in files only Claude Code reads.
@@ -41,17 +54,6 @@ The same audit found that 13 of the 15 skills ran only when you typed their name
 
 **To upgrade an app:** fold the new Workflow section into AGENTS.md, and add the `Skill(…)` lines from the template's `.claude/settings.json` to the app's `allow` list, so Claude Code doesn't ask before starting a skill. A Next step already saved in `docs/progress.md` works as it is.
 
-### Proof that it works
-
-Until now, "the agent writes the test first and gets a review" was something the instructions asked for. Nothing checked that agents do it.
-
-- **Behaviour tests in real agents** (`tests/template/behaviour/run.mjs`). Six plain requests in a small app: a feature, a bug, a wording change, a vague idea, a question and "ship it". The checks use what happened (every test run is recorded with a fingerprint of the code, and there's a remote that would notice a push), not what the agent says. All six passed in Claude Code 2.1.354 with Sonnet and in Codex 0.180.0. They use paid quota, so you run them by hand before a release. Antigravity isn't covered.
-- **A tested Vite starter** (`docs/reference/e2e-vite-indexeddb/`), for apps that keep their data in the browser. Until now `/bootstrap-project` had to translate the Next.js one. A weekly test applies it to the latest Vite, and also proves that it fails when it should and that the build you deploy has no test hooks in it.
-- **An optional second review by the other agent** (`scripts/cross-review.mjs`): Codex reviews what Claude Code built, or the other way round. Off by default, because it sends the code to the other agent's company; tick the box in `docs/guardrails.md` or ask for it. The reviewer gets a throwaway copy of the project, so it can't change yours. In a trial, both found a planted bug that the only test missed. A failed run says "No second review" and why, so it can't pass for a review.
-- **The guide shows what was tested in each agent,** with dates and versions (`docs/GUIDE.md`).
-
-**To upgrade an app:** `/template-sync` brings the script and the `/build` step. Fold the "Second review by the other agent" section into your `docs/guardrails.md`; without it, the second review runs only when you ask for it. Apps that already have a test setup don't need the starter.
-
 ### From retros and an audit of the template
 
 From retros on an app built from this template (a React + Vite SPA with IndexedDB), after its third, fifth and seventh milestones.
@@ -71,7 +73,8 @@ From retros on an app built from this template (a React + Vite SPA with IndexedD
 
 - **`/build` step 1: an Assumption that is due is checked, or you are asked.** An Assumption marked "check before milestone 7" had its deadline moved to "before `/deploy`" by the milestone 7 build, and nobody was asked. `/build` recorded Assumptions and `/handoff` named the ones the next step crosses, but nothing made a build act on them. It now checks a due Assumption or asks you to check or postpone it, and never moves the deadline itself.
 - **Prettier leaves the spec's Decision log alone** (`docs/specs/TEMPLATE.md`). Changing one cell made the formatter pad every row, so a one-line decision showed up as a 124-line diff. The formatter was doing its job and nothing exempted a table of long prose. `<!-- prettier-ignore -->` now sits directly above it. Specs you already have keep the old behaviour until you add that line.
-- **The template is called Callista, and has a new README.** The old one opened with a diagram of all 15 commands and left out what you need to install. The new one starts with a quickstart for each agent, shows a real build, and explains the workflow in four small diagrams. `scripts/template/readme-art.mjs` draws the pictures into `.github/assets/`, which bootstrap removes from new apps. The repository moved to `Jay-Ahuja/callista`. GitHub redirects the old address, so the `Template:` line in your apps still works.
+- **The README opens with a 30-second replay.** A reader had to get through several sections before seeing the workflow do anything. An animated picture now replays one app going through all five commands and `/retro`, with the terminal on the left and the app taking shape on the right (`demo` in `scripts/template/readme-art.mjs`). Its terminal lines are copied from the sessions that built Hanzi Writer; with reduced motion it shows the last scene as a still.
+- **The template is called Callista, and has a new README.** The old one opened with a diagram of all 15 commands and left out what you need to install. The new one explains the five commands and how `/retro` improves them, follows one real mistake from an app into a rule, and has setup steps for each agent. `scripts/template/readme-art.mjs` draws the pictures into `.github/assets/`, which bootstrap removes from new apps. The repository moved to `Jay-Ahuja/callista`. GitHub redirects the old address, so the `Template:` line in your apps still works.
 - **`testing.md` is tightened to make room** for the data rule under its 720-word cap. Every instruction is kept; a few explanations and examples are shorter.
 
 ### Fixed
