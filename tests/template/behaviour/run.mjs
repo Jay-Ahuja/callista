@@ -5,9 +5,10 @@
 //   node tests/template/behaviour/run.mjs claude [case ...] [--model <name>]
 //   node tests/template/behaviour/run.mjs codex  [case ...] [--model <name>]
 //
-// Cases: feature, bug, small, vague, question, ship, and spec, which builds two milestones with scripts/build-spec.mjs
-// (default: all that this agent can do). Exits 1 if any check fails. Agents vary from run to run: before changing a
-// rule because of a miss, look at the log it names and run that case again.
+// Cases: feature, bug, small, vague, question, ship, and two that use scripts/build-spec.mjs: spec builds two milestones,
+// and spec-blocked has one that needs a decision from you (default: all that this agent can do). Exits 1 if any check
+// fails. Agents vary from run to run: before changing a rule because of a miss, look at the log it names and run that
+// case again.
 import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";

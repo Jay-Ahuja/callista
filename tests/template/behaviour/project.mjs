@@ -112,11 +112,16 @@ function testsAt(dir, commit) {
   return JSON.parse(fs.readFileSync(path.join(clone, "test-results/runs.jsonl"), "utf8"));
 }
 
-/** How each milestone that the script calls done was built. */
-function milestones(name, dir, runs) {
+/** The milestones with this status, as the script keeps them. */
+function withStatus(status, name, dir) {
   const state = path.join(runFolder(name, dir), "state.json");
   if (!fs.existsSync(state)) return [];
-  const done = JSON.parse(fs.readFileSync(state, "utf8")).milestones.filter((m) => m.status === "done");
+  return JSON.parse(fs.readFileSync(state, "utf8")).milestones.filter((m) => m.status === status);
+}
+
+/** How each milestone that the script calls done was built. */
+function milestones(name, dir, runs) {
+  const done = withStatus("done", name, dir);
   const at = Object.fromEntries(
     [...new Set(done.flatMap((m) => [m.from, m.to]))].map((c) => [c, testsAt(dir, c)]),
   );
@@ -147,6 +152,9 @@ export function evidence(name, dir, did) {
     did,
     runs,
     milestones: CASES[name].build ? milestones(name, dir, runs) : [],
+    asked: CASES[name].build
+      ? withStatus("needs you", name, dir).map(({ tries, problems }) => ({ tries, question: problems[0] }))
+      : [],
     mainMoved: git(dir, "rev-parse", "main") !== git(dir, "rev-parse", "start"),
     // Not through `npm test`, which would add a run to the agent's.
     testsPass:

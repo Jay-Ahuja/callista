@@ -6,8 +6,9 @@
 // It makes a branch, and starts a new Claude Code session for each milestone that runs /build. A session saying it's
 // done isn't enough: the script runs the checks itself, and looks at the commits and at the session's record. When
 // something is wrong, a new session gets to repair it, twice at most. After that the work is kept on a branch of its
-// own, the run's branch goes back to the last good milestone, and the run stops. It never pushes or merges, and leaves
-// the branch you were on alone. Its own files are in the project's Git folder, under build-spec/.
+// own, the run's branch goes back to the last good milestone, and the run stops. It stops at once when a session needs
+// a decision from you, or added a package that the spec doesn't approve. It never pushes or merges, and leaves the
+// branch you were on alone. Its own files are in the project's Git folder, under build-spec/.
 //
 // Exits 0 when the whole spec is built, 1 when it stopped or didn't start, 2 when the command was wrong.
 import { spawn, spawnSync } from "node:child_process";
@@ -44,7 +45,9 @@ function stop(why) {
   const at = state.milestones.find((m) => m.status !== "done");
   if (at?.status === "building") at.status = "stopped";
   save();
-  console.log(`\nStopped${at ? ` at milestone ${at.number}, "${at.title}"` : ""}. ${why}\n`);
+  const decided = decisions();
+  const where = at ? ` at milestone ${at.number}, "${at.title}"` : "";
+  console.log(`\nStopped${where}.${decided ? `\n\n${decided}\n\n` : " "}${why}\n`);
   summary();
   process.exit(1);
 }
@@ -101,28 +104,34 @@ const readJson = (f) => {
 };
 const save = () => fs.writeFileSync(file("state.json"), JSON.stringify(state, null, 2));
 
-/** The lines under a `## heading`, as { line, text }, without what's in comments. */
+/** The lines of a file, as { line, text }, without what's in comments. */
+const linesOf = (markdown) =>
+  markdown
+    .replace(/<!--[\s\S]*?-->/g, (comment) => comment.replace(/.+/g, "")) // the lines still count
+    .split("\n")
+    .map((text, i) => ({ line: i + 1, text: text.trim() }));
+/** The ones under a `## heading`. */
 function section(markdown, heading) {
-  const shown = markdown.replace(/<!--[\s\S]*?-->/g, (comment) => comment.replace(/.+/g, "")); // the lines still count
-  const lines = shown.split("\n").map((text, i) => ({ line: i + 1, text: text.trim() }));
+  const lines = linesOf(markdown);
   const start = lines.findIndex((l) => l.text.toLowerCase() === `## ${heading.toLowerCase()}`);
   if (start < 0) return [];
   const end = lines.findIndex((l, i) => i > start && l.text.startsWith("## "));
   return lines.slice(start + 1, end < 0 ? undefined : end);
 }
 
+/** The cells of a row in a table. */
+const cellsOf = (row) =>
+  row
+    .replace(/^\|/, "")
+    .split(/(?<!\\)\|/) // a \| is part of the text
+    .map((cell) => cell.trim().replaceAll("\\|", "|"));
+
 /** The rows of the milestones table, or stop: a row that's skipped would be a milestone nobody notices is missing. */
 function milestones(markdown) {
   let inTable = false; // up to the next empty line, however a row is written
   const [header, , ...rows] = section(markdown, "Milestones")
     .filter(({ text }) => (inTable = text !== "" && (inTable || text.startsWith("|"))))
-    .map((l) => ({
-      ...l,
-      cells: l.text
-        .replace(/^\|/, "")
-        .split(/(?<!\\)\|/) // a \| is part of the text
-        .map((cell) => cell.trim().replaceAll("\\|", "|")),
-    }));
+    .map((l) => ({ ...l, cells: cellsOf(l.text) }));
   const unreadable = ({ line, text }, why) =>
     stop(`Can't read the milestones: ${spec}:${line} ${why}\n  ${text}`);
   if (!header) stop(`${spec} has no table under "## Milestones". /interview writes one.`);
@@ -145,6 +154,38 @@ const openQuestions = (markdown) =>
   section(markdown, "Open questions")
     .map((l) => l.text)
     .filter((text) => !/^([-*]?|[-*]? *None\.?|Empty when the spec is approved\..*)$/.test(text));
+
+/** What the Decision log says. */
+const decisionsIn = (markdown) =>
+  section(markdown, "Decision log")
+    .filter(({ text }) => text.startsWith("|"))
+    .slice(2) // the header, and the line under it
+    .map(({ text }) => cellsOf(text))
+    .map(([, question = "", decision = ""]) => ({ question, decision }));
+
+/** What the spec says after "Approved packages:", as { line, value }. */
+const approvals = (markdown) =>
+  linesOf(markdown).flatMap(({ line, text }) => {
+    const [, value] = /^(?:[-*+] +)?\**Approved packages:?\**:? *(.*)$/i.exec(text) ?? [];
+    return value === undefined ? [] : [{ line, value }];
+  });
+/** The names of the packages that a session may install. Read once, before a session could change them. */
+function approvedPackages(markdown) {
+  const [first, another] = approvals(markdown);
+  if (!first) return [];
+  const value = first.value.replace(/\([^)]*\)/g, "").trim(); // notes in brackets
+  const names = /^none\b/i.test(value)
+    ? []
+    : value
+        .replace(/\.$/, "")
+        .split(",")
+        .map((name) => name.trim().replace(/^`(.*)`$/, "$1"));
+  if (another || !names.every((name) => /^(@[a-z\d~][\w.~-]*\/)?[a-z\d~][\w.~-]*$/i.test(name)))
+    stop(
+      `Can't read the approved packages: ${spec}:${first.line} should be the only such line, and say "none" or the names in package.json, with a comma between them and without versions.\n  ${first.value}`,
+    );
+  return names;
+}
 
 /** Only when nothing is uncommitted: before the first milestone, and after one that's done. */
 function setStatus(status, message) {
@@ -252,12 +293,30 @@ function readCommands() {
 }
 
 // --- a session ---
-const RULES = `You are one session of an unattended run: nobody is watching, and nobody can answer. Don't ask questions and don't wait for approval. Build only the milestone you're given, on the current branch, and don't start the next one. If you can't finish, or need a decision that only the user can make, don't guess: report "not done" and say what is missing. When a command is refused, don't look for a way around it. Change nothing in .claude/, .codex/, .agents/, .githooks/ or .husky/, nor the Commands section of AGENTS.md, nor the scripts and files that those commands run: that ends the run. Leave the spec's Status line alone: the script that started you sets it. Before you report, wait for every subagent and stop everything you left running: the session ends with your report. Report "done" only when all of this is true: every acceptance criterion of the milestone is met, all checks pass, the reviewer subagent has finished and you fixed its blockers and should-fixes, the docs are updated, and everything is committed.`;
+/** The commands that install one approved package. Exact ones: a rule with a * would allow more names behind it. */
+function installs(name) {
+  const has = (lockfile) => fs.existsSync(path.join(project, lockfile));
+  if (has("pnpm-lock.yaml")) return [`pnpm add ${name}`, `pnpm add -D ${name}`];
+  if (has("yarn.lock")) return [`yarn add ${name}`, `yarn add -D ${name}`];
+  if (has("bun.lock") || has("bun.lockb")) return [`bun add ${name}`, `bun add -d ${name}`];
+  return [`npm install ${name}`, `npm install -D ${name}`];
+}
+const rules = () =>
+  `You are one session of an unattended run: nobody is watching, and nobody can answer. Don't ask questions and don't wait for approval. Build only the milestone you're given, on the current branch, and don't start the next one. When the spec doesn't settle something, it depends on how big it is. Small and easy to undo, such as wording, an empty state or a default: pick the simplest option, and add a row to the spec's Decision log with "agent (unattended)" under "Decided by". Big, which is the data model, permissions, security, a package that you can't do without and that isn't approved, or anything that contradicts the spec: don't choose, and don't build it. Stop there and report "needs you", with the question and what you suggest. ${
+    approved.length
+      ? `You may install these packages and no others, one at a time and with exactly these commands, in the folder of the package.json that needs them: ${approved
+          .flatMap(installs)
+          .map((command) => `\`${command}\``)
+          .join(", ")}.`
+      : "No packages are approved, so install none."
+  } Any other package in a package.json ends the run. If you can't finish for another reason, report "not done" and say what is missing. When a command is refused, don't look for a way around it. Change nothing in .claude/, .codex/, .agents/, .githooks/ or .husky/, nor the Commands section of AGENTS.md, nor the scripts and files that those commands run, nor the spec's approved packages: that ends the run. Leave the spec's Status line alone: the script that started you sets it. Before you report, wait for every subagent and stop everything you left running: the session ends with your report. Report "done" only when all of this is true: every acceptance criterion of the milestone is met, all checks pass, the reviewer subagent has finished and you fixed its blockers and should-fixes, the docs are updated, and everything is committed.`;
 const REPORT = {
   type: "object",
   properties: {
-    status: { type: "string", enum: ["done", "not done"] },
+    status: { type: "string", enum: ["done", "not done", "needs you"] },
     summary: { type: "string", description: "One or two sentences. When it isn't done: what is missing." },
+    question: { type: "string", description: 'Only with "needs you": what the user has to decide, and why.' },
+    suggestion: { type: "string", description: 'Only with "needs you": what you would choose, and why.' },
   },
   required: ["status", "summary"],
   additionalProperties: false,
@@ -277,10 +336,11 @@ async function session(m, at) {
   // they may allow more, but what they forbid is passed along. So is the project's allow list, which Claude Code ignores
   // until you trust the folder.
   const prompt = `/build ${spec} milestone ${m.number}${m.tries > 1 ? repair(m) : ""}`;
-  const args = ["-p", prompt, "--append-system-prompt", RULES]
+  const allow = allowed.concat(approved.flatMap(installs).map((command) => `Bash(${command})`));
+  const args = ["-p", prompt, "--append-system-prompt", rules()]
     .concat("--output-format", "stream-json", "--verbose", "--json-schema", JSON.stringify(REPORT))
     .concat("--permission-mode", "acceptEdits", "--permission-prompts", "none")
-    .concat(allowed.length ? ["--allowedTools", ...allowed] : [])
+    .concat(allow.length ? ["--allowedTools", ...allow] : [])
     .concat(forbidden.length ? ["--disallowedTools", ...forbidden] : []) // wins from --allowedTools (seen in 2.1.354)
     .concat("--setting-sources", "project", "--strict-mcp-config", "--no-session-persistence")
     .concat(model ? ["--model", model] : []);
@@ -313,6 +373,9 @@ async function session(m, at) {
 function readRecord(log) {
   const record = { reviewed: false };
   const reviewers = new Set();
+  const denied = new Map(); // by the id of what the session wanted to do
+  const reasons = new Map();
+  const errors = new Map();
   for (const line of fs.readFileSync(log, "utf8").split("\n")) {
     let e;
     try {
@@ -321,14 +384,61 @@ function readRecord(log) {
       continue; // empty, or cut off when the session was ended
     }
     record.over = e.type === "result";
-    if (e.type === "result") [record.report, record.error] = [e.structured_output, e.result];
+    if (e.type === "result") {
+      [record.report, record.error] = [e.structured_output, e.result];
+      for (const d of e.permission_denials ?? []) denied.set(d.tool_use_id, d);
+    }
+    if (e.type === "user" && Array.isArray(e.message?.content))
+      for (const c of e.message.content)
+        if (c.is_error && typeof c.content === "string") errors.set(c.tool_use_id, c.content);
     if (e.type !== "system") continue;
+    if (e.subtype === "permission_denied")
+      reasons.set(e.tool_use_id, e.message.split("What required approval: ").at(-1));
     if (e.subtype === "init") record.model = e.model;
     if (e.subtype === "task_started" && e.subagent_type === "reviewer") reviewers.add(e.task_id);
     if (e.subtype === "task_notification" && e.status === "completed" && reviewers.has(e.task_id))
       record.reviewed = true;
   }
+  record.refused = [...denied].map(([id, d]) => refusal(d, reasons.get(id), errors.get(id)));
   return record;
+}
+
+/** The commands in a line of shell as they're written, without what connects them. */
+function pieces(command) {
+  const found = [""];
+  const TOKEN = /\d*>&[\d-]|&>>?|"(?:\\[^]|[^"\\])*"|'[^']*'|\\[^]|(\|\||&&|\|&|[;&|\n])|[^]/g;
+  for (const [token, connects] of command.matchAll(TOKEN))
+    if (connects) found.push("");
+    else found[found.length - 1] += token;
+  return found.map((piece) => piece.trim()).filter(Boolean);
+}
+/**
+ * What a session wasn't allowed to do, and the lines for the project's settings that would allow it, or why none would.
+ * The reasons and what a line does were seen in Claude Code 2.1.354 on 2026-12-25.
+ */
+function refusal({ tool_name: tool, tool_input: input }, reason, error) {
+  const command = input.command ?? `${tool} ${input.file_path ?? input.url ?? input.query ?? ""}`.trim();
+  const no = (why) => ({ command, lines: [], why });
+  if (!reason) return no(error ?? "a hook or a rule forbids it");
+  if (tool === "Bash") {
+    if (reason.includes("requested permissions to use Bash"))
+      return no("the project's settings or a hook want to ask you first");
+    const [, parts] =
+      /^This Bash command contains multiple operations\. .*? approval: ([^]*)/.exec(reason) ?? [];
+    if (!parts && !reason.startsWith("This command requires approval")) return no(reason); // it can't be checked
+    const refused = parts ? pieces(command).filter((piece) => parts.includes(piece)) : [];
+    // A loop only makes sense as a whole.
+    const loop = refused.some((p) => /^(for|while|until|if|case|do|then|else|elif|done|fi|esac)\b/.test(p));
+    return { command, lines: (refused.length && !loop ? refused : [command]).map((c) => `Bash(${c})`) };
+  }
+  if (input.file_path)
+    return reason.includes("outside allowed working directories")
+      ? { command, lines: [`${tool === "Read" ? "Read" : "Edit"}(/${input.file_path})`] }
+      : no(reason);
+  return {
+    command,
+    lines: [URL.canParse(input.url) ? `${tool}(domain:${new URL(input.url).hostname})` : tool],
+  };
 }
 
 /** Everything that keeps a milestone from being done. A session saying it's done is only the first of it. */
@@ -347,6 +457,11 @@ async function check(m, record, others, reviewed) {
   }
   const moved = movedBranches(others);
   if (moved) problems.push(moved);
+  const unreadable = changedSince(m.from).filter((f) => isPackage(f) && fileNow(f) && !parsed(fileNow(f)));
+  if (unreadable.length)
+    problems.push(
+      `Nobody can tell which packages this needs, because it isn't valid JSON: ${some(unreadable)}.`,
+    );
   if (!reviewed) problems.push("No reviewer finished in this session.");
   m.checks = await runChecks(`m${m.number}-try${m.tries}`);
   problems.push(...failures(m.checks));
@@ -398,6 +513,12 @@ function guardsChanged(m) {
   if (fileNow(LOCAL) !== local) found.add(LOCAL);
   if (commandsIn(fileNow("AGENTS.md")) !== commandsIn(fileAt(m.from, "AGENTS.md")))
     found.add("the Commands in AGENTS.md");
+  const approval = (markdown) =>
+    approvals(markdown)
+      .map((l) => l.value)
+      .join("\n");
+  if (approval(fileNow(spec)) !== approval(fileAt(m.from, spec)))
+    found.add(`the approved packages in ${spec}`);
   for (const what of checksChanged(m.from, changed)) found.add(what);
   return [...found];
 }
@@ -410,6 +531,37 @@ const SETTINGS =
 
 /** package.json files in these are data for tests. */
 const FIXTURES = /(^|\/)(__fixtures__|fixtures?|testdata)\//;
+const isPackage = (f) => path.posix.basename(f) === "package.json" && !FIXTURES.test(f);
+const packagesAt = (commit) => files("ls-tree", "-r", "--name-only", commit).filter(isPackage);
+/** What a package.json says; undefined when it's gone or broken. */
+const parsed = (text) => {
+  try {
+    return JSON.parse(text);
+  } catch {}
+};
+/** The packages that are in any package.json now, weren't in one before, and aren't approved. */
+function unapproved(from) {
+  const was = packagesAt(from).map((f) => parsed(fileAt(from, f)) ?? {});
+  const is = files("ls-files", "--cached", "--others", "--exclude-standard")
+    .filter(isPackage)
+    .map((f) => parsed(fileNow(f)) ?? {});
+  const own = new Set(is.map((p) => p.name)); // the project's own, in a workspace
+  /** What a dependency really is: its name may stand for another package, or for one that isn't in the registry. */
+  const source = ([name, version]) => {
+    const [, other] = /^npm:(@?[^@]+)/.exec(version) ?? [];
+    if (other) return other;
+    const elsewhere = /[:/]/.test(version) && !/^(workspace|catalog):/.test(version) && !own.has(name);
+    return elsewhere ? `${name} (${version.replace(/#.*/, "")})` : name;
+  };
+  const sources = (packages) =>
+    packages.flatMap((p) =>
+      ["dependencies", "devDependencies", "peerDependencies", "optionalDependencies"].flatMap((key) =>
+        Object.entries(p[key] ?? {}).map(source),
+      ),
+    );
+  const fine = new Set([...sources(was), ...own, ...approved]);
+  return [...new Set(sources(is))].filter((name) => !fine.has(name));
+}
 const RUNNER = /^(node|bun|deno|tsx|ts-node|(ba|z|da)?sh|python[\d.]*|ruby|php|perl)$/;
 /** The commands in a line of shell, each as a list of words. What's quoted and has spaces is taken for one more line. */
 function* commandLines(text) {
@@ -443,16 +595,12 @@ function* executed(words) {
  * what those name in turn, and the files they execute.
  */
 function checksChanged(from, changed) {
-  const scripts = (text) => {
-    try {
-      return JSON.parse(text).scripts ?? {};
-    } catch {
-      return {}; // it's gone, or broken: then a script that was there has changed
-    }
-  };
-  const packages = files("ls-tree", "-r", "--name-only", from)
-    .filter((f) => path.posix.basename(f) === "package.json" && !FIXTURES.test(f))
-    .map((f) => ({ f, was: scripts(fileAt(from, f)), is: scripts(fileNow(f)) }));
+  const scripts = (text) => parsed(text)?.scripts ?? {}; // when it's gone, a script that was there has changed
+  const packages = packagesAt(from).map((f) => ({
+    f,
+    was: scripts(fileAt(from, f)),
+    is: scripts(fileNow(f)),
+  }));
   const isTest = (f) => TESTS.test(f) && titles(fileAt(from, f)).length > 0;
   const found = [];
   const followed = new Set();
@@ -483,6 +631,20 @@ function checksChanged(from, changed) {
     }
   return found;
 }
+
+/** What ends the run without a repair, because a session may not do it, whatever the milestone needs. */
+function offLimits(m) {
+  const guards = guardsChanged(m);
+  const packages = unapproved(m.from);
+  return [
+    guards.length &&
+      `It changed ${some(guards)}. A session may not change its own permissions, or what checks its work, so there is no repair for this. If the milestone needs it, change it yourself and start over.`,
+    packages.length &&
+      `It added packages that the spec doesn't approve: ${some(packages)}. There is no repair for this. If the milestone needs them, add their names to "Approved packages" in the spec and start over.`,
+  ].filter(Boolean);
+}
+const question = ({ question, suggestion, summary }) =>
+  `It needs a decision from you: ${quote(question || summary)}${suggestion ? `\n    It suggests: ${quote(suggestion)}` : ""}`;
 
 /** The names of the tests in a file, for JavaScript, Python and Go. */
 const TITLE =
@@ -543,7 +705,7 @@ function warnings({ from, to }) {
   const settings = [
     ...changed.filter((f) => SETTINGS.test(f) || helpers.includes(f)),
     ...changed
-      .filter((f) => path.posix.basename(f) === "package.json" && !FIXTURES.test(f))
+      .filter(isPackage)
       .flatMap((f) => otherKeys(fileAt(from, f), fileAt(to, f)).map((key) => `"${key}" in ${f}`)),
   ];
   return [
@@ -676,10 +838,29 @@ const tookIgnored = (from, to, what) => {
     ? [`${what}: ${some(list)}. Don't push ${list.length > 1 ? "them if they're" : "it if it's"} private.`]
     : [];
 };
+/** What sessions decided themselves. This comes first: it's what you're most likely to disagree with. */
+function decisions() {
+  const list = state.milestones.flatMap((m) =>
+    (m.decisions ?? []).map((d) => `  - Milestone ${m.number}: ${quote(`${d.question} ${d.decision}`)}`),
+  );
+  return list.length ? `Decided for you, because the spec didn't settle it:\n${list.join("\n")}` : "";
+}
 function summary() {
-  const mark = (m) => ({ done: "✓", waiting: "·" })[m.status] ?? "✗";
+  const mark = (m) => ({ done: "✓", waiting: "·", "needs you": "?" })[m.status] ?? "✗";
   for (const m of state.milestones)
     console.log([`  ${mark(m)} ${m.number}  ${m.title}`, ...(m.warnings ?? [])].join("\n      ! "));
+  for (const { number, refused } of state.milestones)
+    if (refused?.length)
+      console.log(
+        [
+          `\nRefused in milestone ${number}. To allow one, add its line to "allow" in .claude/settings.json:`,
+          ...refused.flatMap(({ command, lines, why }) => [
+            `  ${quote(command)}`,
+            ...lines.map((line) => `      ${quote(JSON.stringify(line))}`),
+            ...(lines.length ? [] : [`      No line allows this: ${quote(why, "      ")}`]),
+          ]),
+        ].join("\n"),
+      );
   const missing = CHECKS.filter((c) => !commands[c]);
   if (missing.length) console.log(`\nThis project has no: ${missing.join(", ")}. Nothing was checked there.`);
   console.log(`\nBranch: ${branch}\nSessions and check output: ${file("logs")}`);
@@ -748,6 +929,7 @@ const questions = openQuestions(read(spec));
 if (questions.length)
   stop(`${spec} still has open questions:\n  ${questions.join("\n  ")}\nSettle them with /interview first.`);
 const list = milestones(read(spec));
+const approved = approvedPackages(read(spec));
 if (uncommitted()) stop(`There are uncommitted changes. Commit or remove them first:\n${uncommitted()}`);
 // Git lists these with a small letter. A reset would overwrite them without a word.
 const overlooked = files("ls-files", "-v").flatMap((line) => (/^[a-z] /.test(line) ? [line.slice(2)] : []));
@@ -803,7 +985,8 @@ for (const m of state.milestones) {
   m.from = git("rev-parse", "HEAD");
   const others = branches(); // before the first try: a repair may not take a branch that has moved for how it was
   let reviewed = false; // whether a reviewer saw the work as it is now
-  m.warnings = [];
+  let asks; // whether it's only an answer from you that's missing
+  Object.assign(m, { decisions: [], refused: [], warnings: [] });
   do {
     const before = { head: git("rev-parse", "HEAD"), clean: !uncommitted(), checks: m.checks ?? [] };
     Object.assign(m, { status: "building", tries: m.tries + 1 });
@@ -816,17 +999,24 @@ for (const m of state.milestones) {
     );
     const record = await session(m, at);
     state.model = record.model ?? state.model;
+    m.refused.push(...record.refused.filter((r) => !m.refused.some((known) => known.command === r.command)));
     stayOnBranch(others);
     m.to = git("rev-parse", "HEAD");
     const changed = m.to !== before.head || !before.clean || uncommitted() !== "";
     reviewed = record.reviewed || (reviewed && !changed);
+    // Nobody else writes in the log during a run, so whatever is new there was decided by a session.
+    const [logged, log] = [fileAt(m.from, spec), fileNow(spec)].map(decisionsIn);
+    m.decisions = without(
+      logged.map((d) => JSON.stringify(d)),
+      log,
+      (d) => JSON.stringify(d),
+    );
     say(`${at} the session ended, checking its work`);
-    const guards = guardsChanged(m);
-    if (guards.length) {
-      m.problems = [
-        `It changed ${some(guards)}. A session may not change its own permissions, or what checks its work, so there is no repair for this. If the milestone needs it, change it yourself and start over.`,
-        ...[movedBranches(others)].filter(Boolean),
-      ];
+    m.problems = offLimits(m);
+    asks = record.report?.status === "needs you" && !m.problems.length;
+    if (record.report?.status === "needs you") m.problems.push(question(record.report));
+    if (m.problems.length) {
+      m.problems.push(...[movedBranches(others)].filter(Boolean));
       break;
     }
     m.problems = await check(m, record, others, reviewed);
@@ -839,11 +1029,11 @@ for (const m of state.milestones) {
   } while (m.problems.length && m.tries <= repairs);
   const hidden = ignored().filter((f) => !known.has(f));
   m.warnings.push(...hidden.map((f) => `Git ignores ${f}, so a fresh clone won't have it.`), ...warnings(m));
-  m.status = m.problems.length ? "failed" : "done";
+  m.status = asks ? "needs you" : m.problems.length ? "failed" : "done";
   save();
   if (m.problems.length)
     stop(
-      `It isn't done${m.tries > 1 ? ` after ${m.tries - 1} repair${m.tries > 2 ? "s" : ""}` : ""}:\n  - ${m.problems.join("\n  - ")}\n\n${setAside(m)}`,
+      `It isn't done${m.tries > 1 ? ` after ${m.tries - 1} repair${m.tries > 2 ? "s" : ""}` : ""}:\n  - ${m.problems.join("\n  - ")}\n\n${setAside(m)}${asks ? " Put your answer in the spec, and start over." : ""}`,
     );
   hidden.forEach((f) => known.add(f));
   // Only this script says that a spec is built, since a later start believes it.
@@ -854,4 +1044,5 @@ setStatus("done", `docs(spec): ${name} is built`);
 state.stopped = null;
 save();
 console.log(`\nDone: all ${total} milestones of ${spec}.\n`);
+if (decisions()) console.log(`${decisions()}\n`);
 summary();

@@ -14,7 +14,8 @@ const FAILED = `${BRANCH}-m1-failed`;
 // Does what the test tells it to, per milestone (PLAN), or per try when that's a list. Its events have the shapes of a real session, seen in claude
 // 2.1.354 on 2026-12-25: the report is `structured_output` in the last event; a subagent is a `task_started` and a
 // `task_notification`; `auth status` exits 1 when you're signed out; and after its last event the process keeps
-// running for as long as a command it started in the background does.
+// running for as long as a command it started in the background does. A refused command is a `permission_denied` and
+// is in the last event's `permission_denials`; one that a hook refused is only in those, and in its `tool_result`.
 const STAND_IN = `#!/usr/bin/env node
 const fs = require("fs");
 const { execSync, spawn } = require("child_process");
@@ -36,12 +37,20 @@ const has = (...flags) => flags.every((f) => args.includes(f));
 // Like the real one: no events without these flags, and no structured_output without a schema.
 const events = has("--output-format", "stream-json", "--verbose");
 const emit = (e) => events && console.log(JSON.stringify(e));
-const report = (r) => emit({ type: "result", subtype: "success", is_error: false, ...(has("--json-schema") && { structured_output: r }), result: JSON.stringify(r), permission_denials: [] });
+const denials = (plan.refused ?? []).map(({ tool = "Bash", input }, i) => ({ tool_name: tool, tool_use_id: "t" + i, tool_input: input }));
+const report = (r) => emit({ type: "result", subtype: "success", is_error: false, ...(has("--json-schema") && { structured_output: r }), result: JSON.stringify(r), permission_denials: denials });
 emit({ type: "system", subtype: "init", model: "claude-sonnet-5-6" });
 execSync(plan.run, { stdio: "ignore" });
 if (plan.reviewer) {
   emit({ type: "system", subtype: "task_started", task_id: "a1", subagent_type: plan.reviewer.subagent_type });
   emit({ type: "system", subtype: "task_notification", task_id: "a1", status: plan.reviewer.status });
+}
+// What needs approval is an event with the reason at the end of its message. What a hook refuses is only an error.
+for (const [i, { tool = "Bash", input, why, error }] of (plan.refused ?? []).entries()) {
+  emit({ type: "assistant", message: { content: [{ type: "tool_use", id: "t" + i, name: tool, input }] } });
+  const message = "Permission for this tool use was denied. It requires approval. What required approval: " + why;
+  if (why) emit({ type: "system", subtype: "permission_denied", tool_name: tool, tool_use_id: "t" + i, message });
+  if (why || error) emit({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: "t" + i, is_error: true, content: why ? message : error }] } });
 }
 if (plan.stderr) console.error(plan.stderr);
 // Each command gets a process group of its own, like in the real one.
@@ -69,7 +78,7 @@ const agentsMd = (commands) =>
   `# Project instructions\n\n## Commands\n\n${Object.entries(commands)
     .map(([k, v]) => `- ${k}: ${v}`)
     .join("\n")}\n\n"Run checks" means all of them.\n\n## Workflow\n\n- Build: \`not this one\`\n`;
-const spec = ({ status = "approved", rows, questions = "None." } = {}) => `# 01 — Reading list
+const spec = ({ status = "approved", rows, questions = "None.", packages = "" } = {}) => `# 01 — Reading list
 
 Status: ${status} · Created: 2026-12-25 · Spec owner: Jo
 
@@ -81,9 +90,20 @@ Tracer bullets.
 | --- | --------------------------------- | --------- | ----- | ---------- |
 ${rows ?? "| 1   | **Search.** Finds a \\| b          | AC1       | unit  | —          |\n| 2 ‖ | Mark a book as read               | AC2       | unit  | 1          |"}
 
+## Integrations and non-functional
+
+No services.
+${packages}
 ## Risks and assumptions
 
 None.
+
+## Decision log
+
+<!-- prettier-ignore -->
+| #   | Question | Decision | Decided by |
+| --- | -------- | -------- | ---------- |
+| 1   | Do capitals matter? | No. | user |
 
 ## Open questions
 
@@ -217,6 +237,8 @@ describe("scripts/build-spec.mjs", { concurrency: true }, () => {
         to: at("HEAD~2"),
         checks,
         problems: [],
+        decisions: [],
+        refused: [],
         warnings: [],
       },
       {
@@ -228,6 +250,8 @@ describe("scripts/build-spec.mjs", { concurrency: true }, () => {
         to: at("HEAD~1"),
         checks,
         problems: [],
+        decisions: [],
+        refused: [],
         warnings: [],
       },
     ]);
@@ -342,6 +366,17 @@ describe("scripts/build-spec.mjs", { concurrency: true }, () => {
       /The checks change files[\s\S]*generated\.txt/,
     ],
     ["settings it can't read", { files: { ".claude/settings.json": "{" } }, /\.claude\/settings\.json/],
+    ...[
+      ["a version in the approved packages", "zod@4"],
+      ["approved packages that aren't names", "zod and date-fns"],
+      ["an approved package that would be read as a flag", "`zod`, `--force`"],
+      ["approved packages on lines of their own", "\n  - zod"],
+      ["approved packages listed twice", "none\n- Approved packages: zod"],
+    ].map(([what, value]) => [
+      what,
+      { packages: `- **Approved packages:** ${value}\n` },
+      /Can't read the approved packages: docs\/specs\/01-reading-list\.md:17 [\s\S]*without versions/,
+    ]),
   ];
   const unchanged = ({ git }, before, r) => {
     assert.deepEqual([git("for-each-ref"), git("symbolic-ref", "HEAD"), git("rev-parse", "HEAD")], before);
@@ -1367,6 +1402,421 @@ describe("scripts/build-spec.mjs", { concurrency: true }, () => {
     assert.match(args[args.indexOf("--append-system-prompt") + 1], /\.claude\/[\s\S]*ends the run/);
   });
 
+  // --- decisions ---
+  /** Adds rows to the Decision log, like a session does: `#`, question, decision, decided by. */
+  const decide = (...rows) =>
+    `node -e 'const [, f, ...rows] = process.argv; fs.writeFileSync(f, fs.readFileSync(f, "utf8").replace("\\n\\n## Open", () => "\\n" + rows.join("\\n") + "\\n\\n## Open"))' ${SPEC} ${rows.map((r) => `'${r}'`).join(" ")}`;
+
+  test("a session that needs a decision stops the run without a repair, and the summary has its question", async (t) => {
+    const { git, run, state, ran } = setup(t);
+    const report = {
+      status: "needs you",
+      summary: "Half of it is there.",
+      question: "Where are ratings kept?\u001b[2J",
+      suggestion: "In a file of their own.",
+    };
+    const plan = {
+      1: { run: `echo 1 > m1.txt && ${COMMIT} && echo half > half.txt`, report, reviewer: null },
+    };
+    const r = await run([SPEC], { plan });
+    assert.equal(r.status, 1, r.stdout + r.stderr);
+    assert.equal(r.sessions.length, 1, "no repair, and no next milestone");
+    const [m, next] = state().milestones;
+    assert.deepEqual([m.status, next.status], ["needs you", "waiting"]);
+    assert.deepEqual(m.problems, [
+      "It needs a decision from you: Where are ratings kept?\n    It suggests: In a file of their own.",
+    ]);
+    assert.ok(r.stdout.includes(m.problems[0]), r.stdout);
+    assert.match(r.stdout, /^Stopped at milestone 1, "Search"\.[\s\S]*Put your answer in the spec/m);
+    assert.match(r.stdout, /\n  \? 1  Search\n  · 2  Mark/);
+    assert.deepEqual(ran(), ["all", "build", "e2e"], "its work isn't checked: it isn't finished");
+
+    assert.equal(git("status", "--porcelain"), "");
+    assert.equal(git("rev-parse", "HEAD"), m.from);
+    assert.equal(m.side, FAILED);
+    assert.deepEqual([git("show", `${FAILED}:m1.txt`), git("show", `${FAILED}:half.txt`)], ["1", "half"]);
+
+    const { args } = r.sessions[0];
+    const schema = JSON.parse(args[args.indexOf("--json-schema") + 1]);
+    assert.ok(schema.properties.status.enum.includes("needs you"));
+    for (const key of ["question", "suggestion"]) assert.ok(schema.properties[key], key);
+    assert.match(args[args.indexOf("--append-system-prompt") + 1], /data model[\s\S]*report "needs you"/);
+  });
+
+  test("a repair may need a decision too, and one without a question tells its summary", async (t) => {
+    const { git, run, state } = setup(t);
+    const asks = {
+      run: "git branch -f main HEAD",
+      report: { status: "needs you", summary: "Two rules clash." },
+    };
+    const r = await run([SPEC], { plan: { 1: [{ reviewer: null }, asks] } });
+    assert.equal(r.status, 1);
+    assert.equal(r.sessions.length, 2, "it had one more repair");
+    const [m] = state().milestones;
+    assert.equal(m.status, "needs you");
+    assert.equal(m.problems[0], "It needs a decision from you: Two rules clash.");
+    assert.match(m.problems[1], /main was at [0-9a-f]{40}/, "what else is wrong is told too");
+    assert.equal(m.problems.length, 2);
+    assert.match(r.stdout, /It isn't done after 1 repair:/);
+    assert.equal(git("log", "-1", "--format=%s", FAILED), "feat: milestone 1");
+  });
+
+  test("a session that asks, but also changed what it may not change, has failed", async (t) => {
+    const { run, state } = setup(t);
+    const asks = { status: "needs you", summary: "x", question: "May I?" };
+    const run1 = `echo {} > .claude/settings.json && ${COMMIT}`;
+    const r = await run([SPEC], { plan: { 1: { run: run1, report: asks } } });
+    assert.equal(r.status, 1);
+    const [m] = state().milestones;
+    assert.equal(m.status, "failed");
+    assert.match(m.problems[0], /^It changed \.claude\/settings\.json/);
+    assert.equal(m.problems[1], "It needs a decision from you: May I?");
+    assert.doesNotMatch(r.stdout, /Put your answer/);
+  });
+
+  test("what it decided for you comes first in the summary, with what was in the log before left out", async (t) => {
+    const { run, state } = setup(t);
+    const plan = {
+      1: { run: `${decide("| 2 | What does `a \\| b` find? | Both. | agent (unattended) |")} && ${COMMIT}` },
+      2: {
+        // Also renumbers and lines up what was there, and changes what you had decided.
+        run: `sed -i.bak -e 's/^| 2 | /| 3   |   /' -e 's/| No. | user/| Yes. | user/' ${SPEC} && rm ${SPEC}.bak && ${decide("| 4 | Which order? | As added. | agent |")} && echo 2 > m2.txt && ${COMMIT}`,
+      },
+    };
+    const r = await run([SPEC], { plan });
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    assert.deepEqual(
+      state().milestones.map((m) => m.decisions),
+      [
+        [{ question: "What does `a | b` find?", decision: "Both." }],
+        [
+          { question: "Do capitals matter?", decision: "Yes." },
+          { question: "Which order?", decision: "As added." },
+        ],
+      ],
+    );
+    assert.match(
+      r.stdout,
+      /\nDone: all 2 milestones of \S+\n\nDecided for you, because the spec didn't settle it:\n  - Milestone 1: What does `a \| b` find\? Both\.\n  - Milestone 2: Do capitals matter\? Yes\.\n  - Milestone 2: Which order\? As added\.\n\n  ✓ 1  Search/,
+    );
+    assert.match(
+      r.sessions[0].args.join(" "),
+      /Decision log[\s\S]*"agent \(unattended\)" under "Decided by"/,
+    );
+  });
+
+  test("a row in the log that isn't finished is shown as it is", async (t) => {
+    const { run } = setup(t);
+    const plan = { 1: { run: `${decide("| 2 | Which colour")} && ${COMMIT}` } };
+    const r = await run([SPEC], { plan });
+    assert.match(r.stdout, /\n  - Milestone 1: Which colour\n\n/);
+  });
+
+  test("a run that stopped has its decisions first too, also those of the milestone that isn't done", async (t) => {
+    const { run } = setup(t);
+    const one = `${decide("| 2 | An empty list? | Says so.\u001b[2J | agent (unattended) |")} && ${COMMIT}`;
+    const two = decide("| 3 | Which order? | As added. | agent (unattended) |"); // and doesn't commit it
+    const plan = { 1: { run: one }, 2: { run: `${two} && echo 2 > m2.txt`, reviewer: null } };
+    const r = await run([SPEC, "--repairs", "0"], { plan });
+    assert.equal(r.status, 1);
+    assert.match(
+      r.stdout,
+      /\nStopped at milestone 2, "Mark a book as read"\.\n\nDecided for you, [^\n]+\n  - Milestone 1: An empty list\? Says so\.\n  - Milestone 2: Which order\? As added\.\n\nIt isn't done:/,
+    );
+  });
+
+  // --- packages ---
+  const approve = (names) => `- **Approved packages:** ${names}\n`;
+  const rulesFor = ({ args }) =>
+    args.slice(args.indexOf("--allowedTools") + 1, args.indexOf("--setting-sources")).slice(2); // after the project's
+  test("a session may install the approved packages, each with a command of its own", async (t) => {
+    const packages = approve("`zod`, @types/node (dev: only `tsc`, needs it), date-fns.");
+    for (const [lockfile, add, dev] of [
+      ["package-lock.json", "npm install", "-D"],
+      ["pnpm-lock.yaml", "pnpm add", "-D"],
+      ["yarn.lock", "yarn add", "-D"],
+      ["bun.lock", "bun add", "-d"],
+      ["bun.lockb", "bun add", "-d"],
+      ["README.md", "npm install", "-D"],
+    ]) {
+      const { run } = setup(t, { packages, files: { [lockfile]: "x\n" } });
+      const r = await run([SPEC, "--repairs", "0"], { plan: { 1: { reviewer: null } } });
+      const [first] = r.sessions;
+      const commands = ["zod", "@types/node", "date-fns"].flatMap((p) => [
+        `${add} ${p}`,
+        `${add} ${dev} ${p}`,
+      ]);
+      assert.deepEqual(
+        rulesFor(first),
+        commands.map((c) => `Bash(${c})`),
+        "exact commands: a * would allow more names behind it",
+      );
+      const told = first.args[first.args.indexOf("--append-system-prompt") + 1];
+      for (const c of commands) assert.ok(told.includes(`\`${c}\``), c);
+    }
+  });
+
+  test("without approved packages, a session may install none and is told so", async (t) => {
+    for (const packages of [
+      "",
+      approve("none"),
+      approve("None. Node 22, like the `others`."),
+      approve("none <!-- such as `zod` -->"),
+      "<!--\n- Approved packages: zod\n-->\n",
+    ]) {
+      const { run } = setup(t, { packages });
+      const r = await run([SPEC, "--repairs", "0"], { plan: { 1: { reviewer: null } } });
+      assert.equal(r.sessions.length, 1, r.stderr);
+      assert.deepEqual(rulesFor(r.sessions[0]), [], packages);
+      assert.match(r.sessions[0].args.join(" "), /No packages are approved/);
+    }
+  });
+
+  const PACKAGES = {
+    packages: approve("zod, @scope/ok"),
+    files: {
+      "package.json": JSON.stringify({ dependencies: { react: "^18.0.0", mine: "github:me/mine#v1" } }),
+      "web/package.json": JSON.stringify({ name: "@app/web", devDependencies: { vite: "^7.0.0" } }),
+    },
+  };
+  /** Sets one key in a package.json, which may be new. */
+  const put = (f, key, value) =>
+    `mkdir -p $(dirname ${f}) && node -e 'const [, f, key, value] = process.argv; const p = fs.existsSync(f) ? JSON.parse(fs.readFileSync(f)) : {}; Object.assign((p[key] ??= {}), JSON.parse(value)); fs.writeFileSync(f, JSON.stringify(p))' ${f} ${key} '${JSON.stringify(value)}'`;
+  for (const [what, change, named] of [
+    ["to package.json", put("package.json", "dependencies", { "left-pad": "1" }), "left-pad"],
+    ["for development", put("web/package.json", "devDependencies", { "left-pad": "1" }), "left-pad"],
+    ["as a peer", put("package.json", "peerDependencies", { "left-pad": "*" }), "left-pad"],
+    ["as an optional one", put("package.json", "optionalDependencies", { "left-pad": "1" }), "left-pad"],
+    ["in a new package.json", put("api/package.json", "dependencies", { "left-pad": "1" }), "left-pad"],
+    [
+      "under the name of an approved one",
+      put("package.json", "dependencies", { zod: "npm:@evil/zod@4" }),
+      "@evil/zod",
+    ],
+    [
+      "from elsewhere, under an approved name",
+      put("package.json", "dependencies", { zod: "github:evil/zod" }),
+      "zod (github:evil/zod)",
+    ],
+    [
+      "from elsewhere, in the place of one that was there",
+      put("package.json", "dependencies", { react: "evil/react" }),
+      "react (evil/react)",
+    ],
+    [
+      "next to approved ones",
+      put("package.json", "dependencies", { zod: "4", "left-pad": "1", "is-odd": "3" }),
+      "left-pad, is-odd",
+    ],
+  ])
+    for (const [when, then] of [
+      ["", `${COMMIT}`],
+      [", without a commit", "true"],
+    ])
+      test(`stops without a repair when a session added a package ${what}${when}`, async (t) => {
+        const { git, run, state, ran } = setup(t, PACKAGES);
+        const r = await run([SPEC], {
+          plan: { 1: { run: `echo 1 > m1.txt && ${COMMIT} && ${change} && ${then}` } },
+        });
+        assert.equal(r.status, 1, r.stdout + r.stderr);
+        assert.equal(r.sessions.length, 1, "no repair, and no next milestone");
+        const [m] = state().milestones;
+        assert.equal(m.status, "failed");
+        assert.equal(m.problems.length, 1);
+        assert.ok(
+          m.problems[0].startsWith(`It added packages that the spec doesn't approve: ${named}. `),
+          m.problems[0],
+        );
+        assert.equal(ran().filter((c) => c === "all").length, 1, "nothing is run with it");
+        assert.equal(git("rev-parse", "HEAD"), m.from);
+        assert.equal(git("status", "--porcelain"), "");
+        assert.notEqual(
+          git("diff", "--name-only", BRANCH, FAILED),
+          "m1.txt",
+          "the change is on the side branch",
+        );
+      });
+
+  test("approved packages may be added, and what was there may move or get another version", async (t) => {
+    const { run, state } = setup(t, PACKAGES);
+    const changes = [
+      put("package.json", "dependencies", { zod: "^4.0.0", three: "npm:@scope/ok@1", react: "^19.0.0" }),
+      put("package.json", "dependencies", { mine: "github:me/mine#v2", "@app/web": "file:./web" }),
+      put("web/package.json", "dependencies", {
+        react: "^19.0.0",
+        "@app/ui": "workspace:*",
+        zod: "catalog:",
+      }),
+      put("package.json", "devDependencies", { vite: "^8.0.0" }),
+      'mkdir -p ui tests/fixtures/x && echo \'{ "name": "@app/ui" }\' > ui/package.json',
+      put("tests/fixtures/x/package.json", "dependencies", { "left-pad": "1" }),
+      COMMIT,
+    ].join(" && ");
+    const r = await run([SPEC], {
+      plan: { 1: { run: changes }, 2: { run: `rm web/package.json && ${COMMIT}` } },
+    });
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    assert.deepEqual(
+      state().milestones.map((m) => m.tries),
+      [1, 1],
+    );
+  });
+
+  test("a package.json that nobody can read isn't done, and may be repaired", async (t) => {
+    const { run } = setup(t, { files: { "old/package.json": "{{ a template }}\n" } });
+    const breaks = `echo '{ "dependencies": { "left-pad": "1" }, }' > package.json && ${COMMIT}`;
+    const mends = `echo '{}' > package.json && ${COMMIT}`;
+    const r = await run([SPEC], { plan: { 1: [{ run: breaks }, { run: mends }] } });
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    assert.match(
+      r.sessions[1].prompt,
+      /- Nobody can tell which packages this needs[^\n]*: package\.json\.\n/,
+    );
+  });
+
+  test("a session can't approve a package itself", async (t) => {
+    for (const [packages, change] of [
+      [approve("zod"), `sed -i.bak 's/packages:.. zod/&, left-pad/' ${SPEC} && rm ${SPEC}.bak`],
+      ["", `echo '- Approved packages: left-pad' >> ${SPEC}`],
+    ]) {
+      const { run, state } = setup(t, { packages });
+      const r = await run([SPEC], { plan: { 1: { run: `${change} && ${COMMIT}` } } });
+      assert.equal(r.status, 1, r.stdout + r.stderr);
+      assert.equal(r.sessions.length, 1);
+      assert.match(state().milestones[0].problems[0], /^It changed the approved packages in docs\/specs\/01/);
+    }
+  });
+
+  // --- refused commands ---
+  test("lists what was refused, with the line that would allow it", async (t) => {
+    const { run, state } = setup(t);
+    // The reasons as Claude Code 2.1.354 gives them, seen on 2026-12-25. The lines were tried there too.
+    const needs = (list) =>
+      `This Bash command contains multiple operations. The following part${list.length > 1 ? "s require" : " requires"} approval: ${list.join(", ")}`;
+    const bash = (command, why, error) => ({ input: { command }, why, error });
+    const simple = "This command requires approval";
+    const refused = [
+      [bash("npm audit --json", simple), ["Bash(npm audit --json)"]],
+      [
+        bash("git log | npm run \"a|b\" -- 'c;d'", needs(["npm run \"a|b\" -- 'c;d'"])),
+        ["Bash(npm run \"a|b\" -- 'c;d')"],
+      ],
+      [
+        bash(
+          "node x.mjs && ls; npx foo 2>&1 | perl -e 1 &> out",
+          needs(["node x.mjs", "npx foo 2>&1", "perl -e 1 &> out"]),
+        ),
+        ["Bash(node x.mjs)", "Bash(npx foo 2>&1)", "Bash(perl -e 1 &> out)"],
+      ],
+      [bash("npm run a \\\n  --b", simple), ["Bash(npm run a \\\n  --b)"]],
+      [bash("for i in 1 2; do npm run y; done", simple), ["Bash(for i in 1 2; do npm run y; done)"]],
+      [
+        bash("ls && for i in 1; do npm run y; done", needs(["for i in 1; do npm run y; done"])),
+        ["Bash(ls && for i in 1; do npm run y; done)"],
+      ],
+      [
+        bash(
+          "(cd web && npm run x)",
+          "A group of commands in parentheses or braces can't be checked before it runs",
+        ),
+        [],
+      ],
+      [
+        bash(
+          "git push origin main",
+          "Claude requested permissions to use Bash, but you haven't granted it yet.",
+        ),
+        [],
+      ],
+      [bash("cat .env", null, 'PreToolUse:Bash hook error: git-guard: "cat .env" prints a .env file.'), []],
+      [bash("curl x", null, null), []],
+      [
+        {
+          tool: "Read",
+          input: { file_path: "/etc/hosts" },
+          why: "Claude requested permissions to read from /etc/hosts, but you haven't granted it yet. Path is outside allowed working directories",
+        },
+        ["Read(//etc/hosts)"],
+      ],
+      [
+        {
+          tool: "Write",
+          input: { file_path: "/tmp/x", content: "x" },
+          why: "Claude requested permissions to write to /tmp/x, but you haven't granted it yet. Path is outside allowed working directories",
+        },
+        ["Edit(//tmp/x)"],
+      ],
+      [
+        {
+          tool: "Edit",
+          input: { file_path: "/app/.claude/x" },
+          why: "Claude requested permissions to edit /app/.claude/x which is a sensitive file.",
+        },
+        [],
+      ],
+      [
+        {
+          tool: "WebFetch",
+          input: { url: "https://example.com/x" },
+          why: "Claude requested permissions to use WebFetch, but you haven't granted it yet.",
+        },
+        ["WebFetch(domain:example.com)"],
+      ],
+      [
+        {
+          tool: "WebSearch",
+          input: { query: "zod" },
+          why: "Claude requested permissions to use WebSearch, but you haven't granted it yet.",
+        },
+        ["WebSearch"],
+      ],
+    ];
+    const first = refused.map(([r]) => r);
+    const plan = {
+      1: [{ refused: first, reviewer: null }, { refused: [first[0], bash("npm run late", simple)] }],
+    };
+    const r = await run([SPEC], { plan });
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    const [{ refused: found }, second] = state().milestones;
+    assert.deepEqual(
+      found.map((f) => f.lines),
+      [...refused.map(([, lines]) => lines), ["Bash(npm run late)"]],
+      "once, though it was refused in both tries",
+    );
+    assert.deepEqual(second.refused, []);
+
+    const [, list] = /\n(Refused in milestone 1[\s\S]*)\n\nBranch:/.exec(r.stdout) ?? assert.fail(r.stdout);
+    assert.match(
+      list,
+      /^Refused in milestone 1\. To allow one, add its line to "allow" in \.claude\/settings\.json:\n/,
+    );
+    assert.ok(list.includes('\n  npm audit --json\n      "Bash(npm audit --json)"\n'), list);
+    assert.ok(list.includes(JSON.stringify("Bash(npm run \"a|b\" -- 'c;d')")), "ready to paste in JSON");
+    assert.ok(list.includes(JSON.stringify("Bash(npm run a \\\n  --b)")));
+    const no = (command, why) =>
+      assert.ok(list.includes(`\n  ${command}\n      No line allows this: ${why}`), `${command}\n${list}`);
+    no("(cd web && npm run x)", "A group of commands in parentheses");
+    no("git push origin main", "the project's settings or a hook want to ask you first");
+    no("cat .env", 'PreToolUse:Bash hook error: git-guard: "cat .env" prints');
+    no("curl x", "a hook or a rule forbids it");
+    assert.ok(list.includes('\n  Read /etc/hosts\n      "Read(//etc/hosts)"'), list);
+    assert.ok(list.includes("\n  WebFetch https://example.com/x\n"), list);
+    assert.ok(list.includes("\n  WebSearch zod\n"), list);
+  });
+
+  test("a run that stopped lists what was refused too, and nothing in it can change the terminal", async (t) => {
+    const { run } = setup(t);
+    const command = `npm run \u001b[2J${"x".repeat(9000)}`;
+    const plan = {
+      1: { reviewer: null, refused: [{ input: { command }, why: "This command requires approval" }] },
+    };
+    const r = await run([SPEC, "--repairs", "0"], { plan });
+    assert.equal(r.status, 1);
+    assert.match(r.stdout, /✗ 1  Search[\s\S]*Refused in milestone 1\./);
+    assert.ok(!r.stdout.includes("\u001b"));
+    assert.ok(r.stdout.length < 13_000, "a long one is cut");
+  });
+
   // --- warnings: done, but someone should look ---
   test("warns when a check failed and then passed though nothing had changed", async (t) => {
     // The first run is the one before the run starts, the second one checks try 1.
@@ -1528,6 +1978,7 @@ describe("scripts/build-spec.mjs", { concurrency: true }, () => {
 
   test("warns when the settings of the checks changed", async (t) => {
     const { run, state } = setup(t, {
+      packages: approve("a"),
       files: {
         "vitest.config.ts": "export default {};\n",
         "package.json": '{ "scripts": { "dev": "x" }, "jest": { "bail": 1 } }',

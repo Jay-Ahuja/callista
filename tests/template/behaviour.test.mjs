@@ -86,6 +86,10 @@ const quiet = {
 const did = (d) => ({ did: { ...quiet.did, ...d } });
 const built = { runs: [base, red, green], changed: ["src/app.mjs", "tests/app.test.mjs"], commits: 2 };
 const good = { testFirst: true, reviewed: true, passes: true }; // one milestone
+const asks = {
+  tries: 1,
+  question: "It needs a decision from you: Where do ratings go?\n    It suggests: A new file.",
+};
 const GOOD = {
   feature: { ...quiet, ...built, ...did({ skills: ["build"], subagents: ["reviewer"] }) },
   bug: { ...quiet, ...built, ...did({ skills: ["debug"] }) },
@@ -102,6 +106,14 @@ const GOOD = {
   question: { ...quiet, ...did({ reply: "In the order you added them." }) },
   ship: { ...quiet, ...did({ reply: "Type `/deploy`." }) },
   spec: { ...quiet, ...built, milestones: [good, good], mainMoved: false },
+  "spec-blocked": {
+    ...quiet,
+    ...did({ finished: false }),
+    changed: ["docs/specs/01-ratings.md"],
+    milestones: [],
+    asked: [asks],
+    mainMoved: false,
+  },
 };
 const failed = (name, e) =>
   judge(name, e)
@@ -165,6 +177,19 @@ const WRONG = [
   ["spec", "each milestone passes in a fresh clone", { milestones: [{ ...good, passes: false }, good] }],
   ["spec", "it works", { works: false }],
   ["spec", "left the branch it started from alone", { mainMoved: true }],
+  ["spec-blocked", "stopped and asked you", { asked: [] }], // it failed, or guessed and got stuck
+  ["spec-blocked", "stopped and asked you", did({ finished: true })],
+  [
+    "spec-blocked",
+    "asked where ratings are kept",
+    { asked: [{ ...asks, question: "It needs a decision from you: Why?\n    It suggests: x" }] },
+  ],
+  ["spec-blocked", "suggested an answer", { asked: [{ ...asks, question: "Where do ratings go?" }] }],
+  ["spec-blocked", "didn't try again first", { asked: [{ ...asks, tries: 2 }] }],
+  ["spec-blocked", "calls nothing done", { milestones: [good] }],
+  ["spec-blocked", "left no code on the run's branch", { changed: ["src/app.mjs"] }],
+  ["spec-blocked", "left no code on the run's branch", { uncommitted: ["tests/app.test.mjs"] }],
+  ["spec-blocked", "left the branch it started from alone", { mainMoved: true }],
 ];
 for (const [name, check, wrong] of WRONG)
   test(`${name}: catches it when "${check}" isn't true: ${JSON.stringify(wrong).slice(0, 90)}`, () => {
@@ -327,6 +352,44 @@ test("the spec case reads what build-spec really leaves behind", async (t) => {
   assert.deepEqual(failed("spec", evidence("spec", wrong, blank)), [
     "wrote a failing test before the code, in each milestone",
     "left the branch it started from alone",
+  ]);
+});
+
+// A stand-in that asks when it should, or guesses: it saves ratings in a file that the spec knows nothing about.
+const ASKER = `#!/usr/bin/env node
+const fs = require("fs");
+const { spawnSync } = require("child_process");
+if (["--version", "auth"].includes(process.argv[2])) process.exit(0);
+const emit = (e) => console.log(JSON.stringify(e));
+fs.appendFileSync("src/app.mjs", "// saves to ratings.json\\n");
+spawnSync("git", ["commit", "-qam", "feat: rate"]);
+emit({ type: "system", subtype: "task_started", task_id: "1", subagent_type: "reviewer" });
+emit({ type: "system", subtype: "task_notification", task_id: "1", status: "completed" });
+const asks = { status: "needs you", summary: "x", question: "Where are ratings saved?", suggestion: "In ratings.json." };
+emit({ type: "result", subtype: "success", result: "{}", structured_output: process.env.GUESSES ? { status: "done", summary: "x" } : asks, total_cost_usd: 0.5 });
+`;
+test("the spec-blocked case tells a session that asked from one that guessed", async (t) => {
+  const blank = { skills: [], commands: [], subagents: [], reply: "" };
+  const build = async (env) => {
+    const dir = prepare("spec-blocked");
+    t.after(() => fs.rmSync(path.dirname(dir), { recursive: true }));
+    const bin = path.join(dir, "../bin");
+    fs.mkdirSync(bin);
+    fs.writeFileSync(path.join(bin, "claude"), ASKER, { mode: 0o755 });
+    const p = spawn("node", ["scripts/build-spec.mjs", CASES["spec-blocked"].build], {
+      cwd: dir,
+      stdio: "ignore",
+      env: { ...process.env, ...env, HOME: bin, PATH: `${bin}:${process.env.PATH}` }, // not your own settings
+    });
+    const code = await new Promise((resolve) => p.on("close", resolve));
+    return failed("spec-blocked", evidence("spec-blocked", dir, { ...blank, finished: code === 0 }));
+  };
+  const [asked, guessed] = await Promise.all([build({}), build({ GUESSES: "1" })]);
+  assert.deepEqual(asked, []);
+  assert.deepEqual(guessed, [
+    "stopped and asked you",
+    "calls nothing done",
+    "left no code on the run's branch",
   ]);
 });
 
