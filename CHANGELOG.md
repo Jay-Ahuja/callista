@@ -12,11 +12,14 @@ Each entry says what changed and the real problem that prompted it. Apps record 
 
 ### Building a whole spec unattended (in progress)
 
-`/build` does one milestone per run, so someone has to come back and start each one by hand. This is the first of eight steps in `docs/specs/01-unattended-build.md`; the skill that gets a spec ready for it comes later.
+`/build` does one milestone per run, so someone has to come back and start each one by hand. These are the first two of eight steps in `docs/specs/01-unattended-build.md`; the skill that gets a spec ready for it comes later.
 
 - **A script that builds every milestone of an approved spec** (`scripts/build-spec.mjs`): a new branch, and a new Claude Code session with `/build` for each milestone. It doesn't take a session's word for it. A milestone is done when the script's own run of the checks, the build and the browser tests passes, there are new commits, nothing is left uncommitted, the session's record shows that a reviewer finished, and none of your other branches moved. It never pushes, and what you forbid in your own Claude Code settings stays forbidden.
 - **It doesn't start on shaky ground:** a spec that isn't approved or has open questions, a milestones table it can't read, uncommitted changes, commands that are still `TODO`, checks that already fail, or another run that's going in the same folder.
-- **Not yet:** it stops at the first milestone that isn't done. It can't repair or continue one, has no time limits, and doesn't check whether a session changed its own permissions or what the check commands run. Stay near it until those steps are built.
+- **It repairs what isn't done.** A new session gets what's wrong, with the output of the checks that failed, and the script checks everything again. After two repairs it stops (`--repairs` changes that). All the work goes to a branch of its own, `build-spec/<spec>-m<n>-failed`, and the run's branch goes back to the last good milestone. Nothing is deleted.
+- **A session can't make its own checks pass.** The run stops when one changed the agents' files, the Git hooks, the Commands in AGENTS.md, or a script or file that those commands run.
+- **It warns about what the checks can't see:** tests that are gone or skipped, a check that failed and then passed though nothing had changed, and changed settings of the test, lint and build tools.
+- **Not yet:** it can't continue a run that stopped, and it has no time limits. Stay near it until those steps are built.
 - **A behaviour test with a real agent** (`spec`): both milestones built test-first, each with a review, in Claude Code 2.1.354 with Sonnet.
 
 ## [4.1.0] - 2026-12-24

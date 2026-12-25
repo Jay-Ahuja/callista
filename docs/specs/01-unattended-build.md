@@ -47,7 +47,7 @@ Kept here because docs/GLOSSARY.md is an empty form that ships to every app.
 - **The user** starts a run, stops it, continues it, and merges the branch. Only the user starts `/build-spec`, like `/deploy`.
 - **The script** makes the branch, starts sessions, runs checks and saves failed work. It only ever resets the branch it made, and only after the work on it is saved.
 - **A session** can edit files and run what's on the project's allow list, plus installing the spec's approved packages. Everything else is refused. git-guard stays on.
-- **A session can't widen its own permissions.** The script doesn't accept a milestone that changed the agent settings, hooks, skills, reviewer or the Commands section of AGENTS.md. It stops the run.
+- **A session can't widen its own permissions.** The script doesn't accept a milestone that changed the agent settings, hooks, skills, reviewer or the Commands section of AGENTS.md. The same goes for the Git hooks, and for the scripts and files that those commands run. It stops the run.
 
 ## Core flows
 
@@ -80,8 +80,8 @@ Kept here because docs/GLOSSARY.md is an empty form that ships to every app.
 
 1. One of the script's checks fails, or the session ran out of time.
 2. The script starts a repair: a new session with the milestone, the failing output, and the rule that it must prove whether the app or the test is wrong.
-3. The script checks everything again. It allows 2 repairs per milestone.
-4. Still failing: it saves all the work, also what wasn't committed, on `build-spec/01-reading-list-m5-failed`, and puts the branch back at the last good milestone.
+3. The script checks everything again. It allows 2 repairs per milestone. A repair that changed something needs a reviewer of its own.
+4. Still failing: it saves all the work, also what wasn't committed, on `build-spec/01-reading-list-m5-failed`, and puts the branch back at the last good milestone. What Git can't keep, such as a repository inside the project, is moved to the run's folder. Nothing is deleted.
 5. It writes the report, with the failing output and the exact command to continue.
 
 ### Flow 4: a decision the spec doesn't settle
@@ -104,10 +104,11 @@ Each run keeps its files in the project's git folder (`git rev-parse --git-dir`,
 | `state.json`         | spec path, branch, first commit, agent, model, time used, why it stopped, and a list of milestones |
 | `logs/m2-try1.jsonl` | the full record of one session                                                                     |
 | `screenshots/m2/`    | copies of the milestone's screenshots, because the next milestone may overwrite them               |
+| `left/m2/`           | what Git couldn't keep of a milestone that failed                                                  |
 | `report.html`        | the report                                                                                         |
 | `lock`               | the process that is running now                                                                    |
 
-A milestone in `state.json` has: number, title, status (`waiting`, `building`, `done`, `failed`, `needs you`, `stopped`), tries, the commit it started `from` and the one it got `to`, check results, `problems` (what keeps it from being done), decisions, refused commands, reviewer findings that were left, and warnings.
+A milestone in `state.json` has: number, title, status (`waiting`, `building`, `done`, `failed`, `needs you`, `stopped`), tries, the commit it started `from` and the one it got `to`, its `side` branch if it failed, check results, `problems` (what keeps it from being done), decisions, refused commands, reviewer findings that were left, and warnings.
 
 Deleting the folder forgets the run. The branch and its commits stay.
 
@@ -136,6 +137,10 @@ Deleting the folder forgets the run. The branch and its commits stay.
 | A session moved or deleted another branch                            | Counts as a failed check, and says where the branch was. Branches checked out in another worktree don't count: someone may be at work there         |
 | A repair changes nothing and the checks now pass                     | Done, with a warning: the failure came and went                                                                                                     |
 | Tests were removed or skipped                                        | Done if everything else holds, with a warning in the report, and the final reviewer is told                                                         |
+| The settings of a test, lint or build tool changed                   | Done if everything else holds, with a warning: a milestone may need it, but it can also make a check look at less                                   |
+| The side branch is there already                                     | Never reuses it. The new one gets a number                                                                                                          |
+| A session took files into Git that you had ignored, such as `.env`   | They stay in the folder when the branch goes back                                                                                                   |
+| The failed work can't be saved                                       | The branch isn't put back, and the summary says why                                                                                                 |
 | New files appear that Git ignores                                    | Done if everything else holds, with a warning: a fresh clone won't have them                                                                        |
 | A package that isn't approved shows up in `package.json`             | Stops the run. The work goes to a side branch                                                                                                       |
 | Permissions, hooks or check commands changed                         | Stops the run. The work goes to a side branch                                                                                                       |
@@ -187,10 +192,10 @@ Deleting the folder forgets the run. The branch and its commits stay.
 
 **Failing and repairing**
 
-- [ ] AC5: A failing check starts a repair that receives the failing output. After 2 failed repairs the run stops, and no later milestone starts. [unit]
-- [ ] AC6: After a failure, the side branch holds the committed and uncommitted work, the run's branch is at the last good milestone, and the tree is clean. [unit]
-- [ ] AC7: A change to permissions, hooks, skills, the reviewer or the check commands stops the run without a repair. [unit]
-- [ ] AC8: Removed or skipped tests, and checks that passed only the second time, appear as warnings. [unit]
+- [x] AC5: A failing check starts a repair that receives the failing output. After 2 failed repairs the run stops, and no later milestone starts. [unit]
+- [x] AC6: After a failure, the side branch holds the committed and uncommitted work, the run's branch is at the last good milestone, and the tree is clean. [unit]
+- [x] AC7: A change to permissions, hooks, skills, the reviewer or the check commands stops the run without a repair. [unit]
+- [x] AC8: Removed or skipped tests, and checks that passed only the second time, appear as warnings. [unit]
 
 **Decisions and packages**
 
@@ -246,7 +251,7 @@ Tracer bullets: milestone 1 is the thinnest run that really works. Every milesto
 
 AC27 comes after milestone 5 at the earliest, and before the release.
 
-**Built so far:** milestone 1 (2026-12-25). Next: `/build docs/specs/01-unattended-build.md milestone 2`.
+**Built so far:** milestones 1 and 2 (2026-12-25). Next: `/build docs/specs/01-unattended-build.md milestone 3`.
 
 ## Risks and assumptions
 
@@ -265,8 +270,9 @@ AC27 comes after milestone 5 at the earliest, and before the release.
 - **Ending a session's process group leaves the commands it started running.** The script looks for every process under the session. That misses one whose own parent has ended already (`npm run dev &`), so milestone 4 has to find another way for those (AC14, AC17).
 - **A session may set the spec to `done` itself** when it builds the last milestone. It's told not to, and the script puts it back when the milestone isn't done.
 - **What `--disallowedTools` names is refused** even when `--allowedTools` names it too, for commands and for reading files.
+- **A repair works as `/build <spec> milestone <n>` with the findings after it.** A real one fixed what the output of a check asked for, committed it, had everything since the start of the milestone reviewed, and reported `done`. A session may also read the full output, which is in the Git folder.
 
-**Assumptions, unverified until a real run** (1 to 4 are verified, see above)
+**Assumptions, unverified until a real run** (1 to 4 are verified, see above; 9 is settled)
 
 1. A Claude Code session started with `--json-schema` and `--output-format stream-json` puts its structured answer in the last event. Breaks at: milestone 1.
 2. With `--permission-prompts none`, a command that git-guard wants to ask about is refused and the session goes on. Breaks at: milestone 1.
@@ -276,9 +282,10 @@ AC27 comes after milestone 5 at the earliest, and before the release.
 6. At a usage limit, the session's record says when it resets. The documentation says so; nobody has seen it here. Breaks at: milestone 4.
 7. `claude auth status` gives the date the sign-in expires (seen in 2.1.354). Breaks at: milestone 4.
 8. Codex's record says that a subagent ran, but not which one (seen in 0.180.0), so there the reviewer check is weaker. Breaks at: milestone 7.
-9. A session doesn't change what the check commands run, such as the scripts in `package.json` or the test settings. The protected files don't include those yet, so a session could make its own checks pass. Breaks at: milestone 2.
+9. ~~A session doesn't change what the check commands run.~~ Settled in milestone 2: it could, so the script now looks for it (decisions 36 and 37).
 10. `claude auth status` exits 0 for every way of signing in, and a session can sign in without the user's own settings. Someone who signs in through those settings (`apiKeyHelper`, or variables under `env`) passes the start condition, and then the first session fails. Seen with one subscription only. Breaks at: the first user who signs in another way.
 11. The installed Claude Code knows `--permission-prompts none`. An older one fails in the first session, when the branch is already there. Breaks at: the first user with an older version.
+12. What a check runs is written in its command, in the `package.json` scripts it names, or in a file those name. The script doesn't look further: not at what such a file imports, nor at a command in `turbo.json`, a Makefile or Playwright's settings. A change to those settings files gives a warning, but a change to an imported file doesn't. Breaks at: the first session that makes a check pass that way.
 
 ## Decision log
 
@@ -320,6 +327,12 @@ AC27 comes after milestone 5 at the earliest, and before the release.
 | 33 | May a session touch other branches? | No, the milestone fails. Decision 5 says never main, and a session could move it without leaving the run's branch. | agent |
 | 34 | New files that Git ignores? | A warning, not a failure: most are caches, but one that the app needs is missing from a fresh clone. | agent |
 | 35 | Who sets the spec's status? | Only the script. A session that says `done` too early would make the next start say that the spec is already built. | agent |
+| 36 | May a session change what the check commands run? | No, that stops the run too: the `package.json` scripts a check reaches, with their `pre` and `post` scripts, and the files those name, except tests. Otherwise a session could turn a check into one that always passes. A milestone that has to change one of them needs you. | agent |
+| 37 | And the settings of the tools, such as `vitest.config.ts`? | A warning, like removed tests, because a milestone sometimes needs it. | agent |
+| 38 | Which hooks are protected? | The agents' and Git's own, in `.githooks/` and `.husky/`. | agent |
+| 39 | Does a repair need a reviewer? | Yes when it changed something, no when it didn't: then the last review still holds. | agent |
+| 40 | What if failed work can't go in a branch? | It's moved to the run's folder. `git clean` would delete files that only the session's own `.gitignore` ignored, before anyone saw them. | agent |
+| 41 | How are removed tests found? | By name, in JavaScript, Python and Go, so a renamed one is listed too. In other languages only files that are gone. | agent |
 
 ## Open questions
 
