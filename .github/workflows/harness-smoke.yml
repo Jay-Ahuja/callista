@@ -1,6 +1,6 @@
-# Weekly: does the reference harness still work on a fresh app with the LATEST Next.js?
+# Weekly: do the reference harnesses still work on a fresh app with the LATEST Next.js, and the latest Vite?
 # A red run here means a framework change broke the template, so fix it before it breaks a new app.
-name: Harness smoke (latest Next.js)
+name: Harness smoke (latest Next.js and Vite)
 on:
   schedule:
     - cron: "17 9 * * 1" # Mondays 09:17 UTC
@@ -20,3 +20,12 @@ jobs:
         with:
           node-version: 22
       - run: bash tests/template/harness-smoke.sh
+  smoke-vite:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: bash tests/template/harness-smoke-vite.sh

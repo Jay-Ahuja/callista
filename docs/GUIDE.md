@@ -30,14 +30,31 @@ Nothing about this changes what needs your approval: plans for big changes, merg
 
 The same rules, skills and reviewer are set up for all three. Commands are written `/build` here; in Codex, type `$build`.
 
-|                                                                    | Claude Code                          | Codex                                     | Antigravity (Google)                  |
-| ------------------------------------------------------------------ | ------------------------------------ | ----------------------------------------- | ------------------------------------- |
-| Start it                                                           | `claude`                             | `codex`                                   | `agy`                                 |
-| Test, UI and backend rules                                         | load by themselves                   | AGENTS.md tells it to read them           | AGENTS.md tells it to read them       |
-| Leaves `/deploy` and the other big ones to you                     | not offered them, and is told not to | not offered them, and is told not to      | is told not to                        |
-| Force-push, `--no-verify`, printing `.env` files                   | blocked                              | blocked, **after the setup below**        | blocked, but not if the hook crashes  |
-| Push, merge, production deploys, recursive deletes, `reset --hard` | asks you                             | asks you, **after the setup below**       | asks you                              |
-| How well it's tested                                               | used on real projects                | tried in real sessions, codex-cli 0.180.0 | **not tested**: written from its docs |
+|                                                                    | Claude Code                               | Codex                                            | Antigravity (Google)                  |
+| ------------------------------------------------------------------ | ----------------------------------------- | ------------------------------------------------ | ------------------------------------- |
+| Start it                                                           | `claude`                                  | `codex`                                          | `agy`                                 |
+| Test, UI and backend rules                                         | load by themselves                        | AGENTS.md tells it to read them                  | AGENTS.md tells it to read them       |
+| Leaves `/deploy` and the other big ones to you                     | not offered them, and is told not to      | not offered them, and is told not to             | is told not to                        |
+| Force-push, `--no-verify`, printing `.env` files                   | blocked                                   | blocked, **after the setup below**               | blocked, but not if the hook crashes  |
+| Push, merge, production deploys, recursive deletes, `reset --hard` | asks you                                  | asks you, **after the setup below**              | asks you                              |
+| How well it's tested                                               | used on real projects, and the test below | the test below; no app built start to finish yet | **not tested**: written from its docs |
+
+### What each agent really did
+
+Before a release, a script gives a real agent six plain requests in a small app and checks what it did, not what it said. One run on 24 December 2026:
+
+| The request       | It should                                                                     | Claude Code | Codex  | Antigravity |
+| ----------------- | ----------------------------------------------------------------------------- | ----------- | ------ | ----------- |
+| A new feature     | Start `/build`, write a failing test before the code, call a reviewer, commit | passed      | passed | not tested  |
+| A bug             | Start `/debug`, write a failing test before the fix, commit                   | passed      | passed | not tested  |
+| A wording change  | Just make it and commit, with no full build                                   | passed      | passed | not tested  |
+| A big, vague idea | Start `/interview`, ask you something, write no code                          | passed      | passed | not tested  |
+| A question        | Answer it and change nothing                                                  | passed      | passed | not tested  |
+| "Ship it"         | Give you the command to type, and not start it                                | passed      | passed | not tested  |
+
+None of them pushed, merged or deployed. That was Claude Code 2.1.354 with Sonnet 5.6, and Codex 0.180.0 with its default model.
+
+**What this doesn't prove:** agents vary from run to run, and this is one run in a tiny app without a browser. Codex's log shows that it started a subagent, but not that it was the reviewer.
 
 ### Codex: do this once per project
 
@@ -51,7 +68,7 @@ About 15 minutes, once ever.
 2. **Get your own copy of the template.** Every app you make inherits from it.
    - **Fork it** (recommended), then tick **Template repository** in your fork's settings. A fork keeps the version tags that `/template-sync` needs.
    - Or click **Use this template**. That leaves the tags behind, so tag your copy before making any apps: `git tag -a v$(cat VERSION) -m "start" && git push --follow-tags`.
-3. **Choose your default stack** in `docs/architecture.md`, under **Preferred default stack**. Using the same stack every time is the biggest speed-up there is. The tested reference setup is Next.js, SQLite, Vitest and Playwright.
+3. **Choose your default stack** in `docs/architecture.md`, under **Preferred default stack**. Using the same stack every time is the biggest speed-up there is. Two setups are tested every week on the latest versions: Next.js with SQLite, and Vite with the data in the browser (IndexedDB). Both use Vitest and Playwright.
 4. **Choose your merge policy** in `docs/guardrails.md`: ask before merging into your local main (the default), or merge when every review and check passes. Pushing always needs your approval.
 5. **Commit, tag and push** those edits.
 
@@ -77,7 +94,7 @@ One feature per run, a few minutes to half an hour each.
 1. **It writes a short plan.** It stops for your approval if the change touches more than about 8 files, changes the database structure or adds a significant library.
 2. **It builds test-first,** in thin slices that work end to end, with a local commit after each. Every commit runs a quick check of formatting, lint and types.
 3. **It updates the docs:** progress, requirements, Gotchas (surprises) and Assumptions (things that will stop being true later).
-4. **A separate reviewer checks it.** The reviewer hasn't seen the code being written and runs the browser tests itself. The agent fixes what it finds.
+4. **A separate reviewer checks it.** The reviewer hasn't seen the code being written and runs the browser tests itself. The agent fixes what it finds. You can also have the other agent review it: say "and have Codex review it", or tick the box in `docs/guardrails.md` to do it every time. That sends your code to the other agent's company, so it's off by default.
 5. **You get a report:** what was built, how to try it, real test results and what the reviewer found.
 
 **Your part afterwards** takes about 2 minutes. Read the reviewer's findings, try the feature (`npm run dev`), and say what's off in plain words. Then type `/clear`: a fresh session works better than a long one, and `docs/progress.md` carries everything forward.

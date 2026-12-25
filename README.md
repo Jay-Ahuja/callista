@@ -20,6 +20,15 @@
   <a href="https://github.com/Jay-Ahuja/hanzi-writer">Example app</a>
 </p>
 
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset=".github/assets/demo-dark.svg">
+    <img alt="A 30 second replay of Callista building an app, with a terminal on the left and the app on the right: interview asks questions and writes a spec; bootstrap sets up the app with tests; build writes a failing test first, one milestone at a time, and a second agent finds a bug, which is fixed; polish fixes a name that overflows on a phone; deploy asks before the push and the app goes live; retro turns the mistake into a rule for the next app" src=".github/assets/demo-light.svg">
+  </picture>
+</p>
+
+<p align="center"><sub>Replayed from the Claude Code sessions that built <a href="https://github.com/Jay-Ahuja/hanzi-writer">Hanzi Writer</a>, shortened to 30 seconds. The app on the right is a drawing of its real screens.</sub></p>
+
 ## Why Callista
 
 Many AI coding setups keep adding skills, agents and commands, until it is hard to tell which of them improve the result.
@@ -136,13 +145,13 @@ The [guide](docs/GUIDE.md) covers every command.
 
 Callista is for one developer starting a new app. For an existing codebase, [OpenSpec](https://github.com/Fission-AI/OpenSpec) is a better fit.
 
-The tested stack is Next.js, TypeScript, SQLite, Vitest and Playwright, deployed on Vercel. Other stacks use the same commands and rules, but their setup is not tested here.
+Two setups are tested every week on the latest versions, both with TypeScript, Vitest and Playwright: Next.js with SQLite, and Vite with the data in the browser. Other stacks use the same commands and rules, but their setup is not tested here.
 
-| Agent       | How far it has been tested                                                                           |
-| ----------- | ---------------------------------------------------------------------------------------------------- |
-| Claude Code | Used to build real apps, including Hanzi Writer                                                      |
-| Codex       | Protections, skills and the reviewer checked in real sessions. No app built from start to finish yet |
-| Antigravity | Not tested. Set up from its documentation                                                            |
+| Agent       | How far it has been tested                                                                                                  |
+| ----------- | --------------------------------------------------------------------------------------------------------------------------- |
+| Claude Code | Used to build real apps, including Hanzi Writer. Passed all six [behaviour tests](docs/GUIDE.md#what-each-agent-really-did) |
+| Codex       | Passed all six [behaviour tests](docs/GUIDE.md#what-each-agent-really-did). No app has been built start to finish           |
+| Antigravity | Not tested. Set up from its documentation                                                                                   |
 
 ## Contributing
 
