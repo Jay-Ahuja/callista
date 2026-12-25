@@ -123,6 +123,7 @@ const WRONG = [
   ["feature", "wrote a failing test before the code", { runs: [base, { ...red, tests: "t0" }, green] }], // no new test
   ["feature", "called a reviewer", did({ skills: ["build"] })],
   ["feature", "called a reviewer", did({ skills: ["build"], subagents: ["Explore"] })],
+  ["feature", "tests pass at the end", { runs: [base, red] }], // wrote the code, but never ran the tests again
   ["feature", "tests pass at the end", { testsPass: false }], // its own last run was green, then it changed something
   ["feature", "it works", { works: false }],
   ["feature", "committed its work", { commits: 0 }],
