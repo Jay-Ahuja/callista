@@ -1,0 +1,464 @@
+# From the Callista plugin.
+# Your own rules, such as this project's test commands, go in another file in this folder.
+
+prefix_rule(
+    pattern = ["git","push"],
+    decision = "prompt",
+    justification = "Pushes to the remote.",
+    match = ["git push origin main"],
+)
+
+prefix_rule(
+    pattern = ["git","merge"],
+    decision = "prompt",
+    justification = "Merges a branch.",
+    match = ["git merge feature"],
+)
+
+prefix_rule(
+    pattern = ["git","rebase"],
+    decision = "prompt",
+    justification = "Rewrites history.",
+    match = ["git rebase main"],
+)
+
+prefix_rule(
+    pattern = ["git","reset","--hard"],
+    decision = "prompt",
+    justification = "Throws away uncommitted work.",
+    match = ["git reset --hard HEAD~1"],
+)
+
+prefix_rule(
+    pattern = ["git","reset","--merge"],
+    decision = "prompt",
+    justification = "Throws away uncommitted work.",
+    match = ["git reset --merge HEAD~1"],
+)
+
+prefix_rule(
+    pattern = ["git","reset","--keep"],
+    decision = "prompt",
+    justification = "Throws away uncommitted work.",
+    match = ["git reset --keep HEAD~1"],
+)
+
+prefix_rule(
+    pattern = ["git","clean"],
+    decision = "prompt",
+    justification = "Throws away uncommitted work.",
+    match = ["git clean -fd"],
+)
+
+prefix_rule(
+    pattern = ["git","restore"],
+    decision = "prompt",
+    justification = "Throws away uncommitted work.",
+    match = ["git restore src"],
+)
+
+prefix_rule(
+    pattern = ["git","checkout","--"],
+    decision = "prompt",
+    justification = "Throws away uncommitted work.",
+    match = ["git checkout -- src/app.ts"],
+)
+
+prefix_rule(
+    pattern = ["git","checkout","."],
+    decision = "prompt",
+    justification = "Throws away uncommitted work.",
+    match = ["git checkout ."],
+)
+
+prefix_rule(
+    pattern = ["git","checkout","-f"],
+    decision = "prompt",
+    justification = "Throws away uncommitted work.",
+    match = ["git checkout -f main"],
+)
+
+prefix_rule(
+    pattern = ["git","switch","-f"],
+    decision = "prompt",
+    justification = "Throws away uncommitted work.",
+    match = ["git switch -f main"],
+)
+
+prefix_rule(
+    pattern = ["git","switch","--discard-changes"],
+    decision = "prompt",
+    justification = "Throws away uncommitted work.",
+    match = ["git switch --discard-changes main"],
+)
+
+prefix_rule(
+    pattern = ["git","stash","drop"],
+    decision = "prompt",
+    justification = "Throws away uncommitted work.",
+    match = ["git stash drop"],
+)
+
+prefix_rule(
+    pattern = ["git","stash","clear"],
+    decision = "prompt",
+    justification = "Throws away uncommitted work.",
+    match = ["git stash clear"],
+)
+
+prefix_rule(
+    pattern = ["git","branch","-D"],
+    decision = "prompt",
+    justification = "Force-deletes a branch.",
+    match = ["git branch -D old"],
+)
+
+prefix_rule(
+    pattern = ["git","worktree","remove","--force"],
+    decision = "prompt",
+    justification = "Throws away uncommitted work.",
+    match = ["git worktree remove --force task"],
+)
+
+prefix_rule(
+    pattern = ["rm","-r"],
+    decision = "prompt",
+    justification = "Deletes a folder and everything in it.",
+    match = ["rm -r dist"],
+)
+
+prefix_rule(
+    pattern = ["rm","-R"],
+    decision = "prompt",
+    justification = "Deletes a folder and everything in it.",
+    match = ["rm -R dist"],
+)
+
+prefix_rule(
+    pattern = ["rm","-rf"],
+    decision = "prompt",
+    justification = "Deletes a folder and everything in it.",
+    match = ["rm -rf dist"],
+)
+
+prefix_rule(
+    pattern = ["rm","-fr"],
+    decision = "prompt",
+    justification = "Deletes a folder and everything in it.",
+    match = ["rm -fr dist"],
+)
+
+prefix_rule(
+    pattern = ["npm","publish"],
+    decision = "prompt",
+    justification = "Leaves your machine.",
+    match = ["npm publish"],
+)
+
+prefix_rule(
+    pattern = ["pnpm","publish"],
+    decision = "prompt",
+    justification = "Leaves your machine.",
+    match = ["pnpm publish"],
+)
+
+prefix_rule(
+    pattern = ["gh","pr","merge"],
+    decision = "prompt",
+    justification = "Leaves your machine.",
+    match = ["gh pr merge 3"],
+)
+
+prefix_rule(
+    pattern = ["gh","repo","delete"],
+    decision = "prompt",
+    justification = "Leaves your machine.",
+    match = ["gh repo delete app"],
+)
+
+prefix_rule(
+    pattern = ["vercel","--prod"],
+    decision = "prompt",
+    justification = "Deploys to production.",
+    match = ["vercel --prod"],
+)
+
+prefix_rule(
+    pattern = ["vercel","deploy","--prod"],
+    decision = "prompt",
+    justification = "Deploys to production.",
+    match = ["vercel deploy --prod"],
+)
+
+prefix_rule(
+    pattern = ["vercel","--target","production"],
+    decision = "prompt",
+    justification = "Deploys to production.",
+    match = ["vercel --target production"],
+)
+
+prefix_rule(
+    pattern = ["vercel","--target=production"],
+    decision = "prompt",
+    justification = "Deploys to production.",
+    match = ["vercel --target=production"],
+)
+
+prefix_rule(
+    pattern = ["vercel","promote"],
+    decision = "prompt",
+    justification = "Deploys to production.",
+    match = ["vercel promote"],
+)
+
+prefix_rule(
+    pattern = ["vercel","rollback"],
+    decision = "prompt",
+    justification = "Deploys to production.",
+    match = ["vercel rollback"],
+)
+
+prefix_rule(
+    pattern = ["netlify","deploy","--prod"],
+    decision = "prompt",
+    justification = "Deploys to production.",
+    match = ["netlify deploy --prod"],
+)
+
+prefix_rule(
+    pattern = ["fly","deploy"],
+    decision = "prompt",
+    justification = "Deploys to production.",
+    match = ["fly deploy"],
+)
+
+prefix_rule(
+    pattern = ["flyctl","deploy"],
+    decision = "prompt",
+    justification = "Deploys to production.",
+    match = ["flyctl deploy"],
+)
+
+prefix_rule(
+    pattern = ["wrangler","deploy"],
+    decision = "prompt",
+    justification = "Deploys to production.",
+    match = ["wrangler deploy"],
+)
+
+prefix_rule(
+    pattern = ["wrangler","pages","deploy"],
+    decision = "prompt",
+    justification = "Deploys to production.",
+    match = ["wrangler pages deploy"],
+)
+
+prefix_rule(
+    pattern = ["firebase","deploy"],
+    decision = "prompt",
+    justification = "Deploys to production.",
+    match = ["firebase deploy"],
+)
+
+prefix_rule(
+    pattern = ["railway","up"],
+    decision = "prompt",
+    justification = "Deploys to production.",
+    match = ["railway up"],
+)
+
+prefix_rule(
+    pattern = ["npx","vercel","--prod"],
+    decision = "prompt",
+    justification = "Deploys to production.",
+    match = ["npx vercel --prod"],
+)
+
+prefix_rule(
+    pattern = ["npx","vercel","deploy","--prod"],
+    decision = "prompt",
+    justification = "Deploys to production.",
+    match = ["npx vercel deploy --prod"],
+)
+
+prefix_rule(
+    pattern = ["npx","vercel","--target","production"],
+    decision = "prompt",
+    justification = "Deploys to production.",
+    match = ["npx vercel --target production"],
+)
+
+prefix_rule(
+    pattern = ["npx","vercel","--target=production"],
+    decision = "prompt",
+    justification = "Deploys to production.",
+    match = ["npx vercel --target=production"],
+)
+
+prefix_rule(
+    pattern = ["npx","vercel","promote"],
+    decision = "prompt",
+    justification = "Deploys to production.",
+    match = ["npx vercel promote"],
+)
+
+prefix_rule(
+    pattern = ["npx","vercel","rollback"],
+    decision = "prompt",
+    justification = "Deploys to production.",
+    match = ["npx vercel rollback"],
+)
+
+prefix_rule(
+    pattern = ["npx","netlify","deploy","--prod"],
+    decision = "prompt",
+    justification = "Deploys to production.",
+    match = ["npx netlify deploy --prod"],
+)
+
+prefix_rule(
+    pattern = ["npx","fly","deploy"],
+    decision = "prompt",
+    justification = "Deploys to production.",
+    match = ["npx fly deploy"],
+)
+
+prefix_rule(
+    pattern = ["npx","flyctl","deploy"],
+    decision = "prompt",
+    justification = "Deploys to production.",
+    match = ["npx flyctl deploy"],
+)
+
+prefix_rule(
+    pattern = ["npx","wrangler","deploy"],
+    decision = "prompt",
+    justification = "Deploys to production.",
+    match = ["npx wrangler deploy"],
+)
+
+prefix_rule(
+    pattern = ["npx","wrangler","pages","deploy"],
+    decision = "prompt",
+    justification = "Deploys to production.",
+    match = ["npx wrangler pages deploy"],
+)
+
+prefix_rule(
+    pattern = ["npx","firebase","deploy"],
+    decision = "prompt",
+    justification = "Deploys to production.",
+    match = ["npx firebase deploy"],
+)
+
+prefix_rule(
+    pattern = ["npx","railway","up"],
+    decision = "prompt",
+    justification = "Deploys to production.",
+    match = ["npx railway up"],
+)
+
+prefix_rule(
+    pattern = ["npm","run","deploy"],
+    decision = "prompt",
+    justification = "Deploys to production.",
+    match = ["npm run deploy"],
+)
+
+prefix_rule(
+    pattern = ["npm","run","deploy:prod"],
+    decision = "prompt",
+    justification = "Deploys to production.",
+    match = ["npm run deploy:prod"],
+)
+
+prefix_rule(
+    pattern = ["npm","run","deploy:production"],
+    decision = "prompt",
+    justification = "Deploys to production.",
+    match = ["npm run deploy:production"],
+)
+
+prefix_rule(
+    pattern = ["pnpm","run","deploy"],
+    decision = "prompt",
+    justification = "Deploys to production.",
+    match = ["pnpm run deploy"],
+)
+
+prefix_rule(
+    pattern = ["pnpm","run","deploy:prod"],
+    decision = "prompt",
+    justification = "Deploys to production.",
+    match = ["pnpm run deploy:prod"],
+)
+
+prefix_rule(
+    pattern = ["pnpm","run","deploy:production"],
+    decision = "prompt",
+    justification = "Deploys to production.",
+    match = ["pnpm run deploy:production"],
+)
+
+prefix_rule(
+    pattern = ["yarn","run","deploy"],
+    decision = "prompt",
+    justification = "Deploys to production.",
+    match = ["yarn run deploy"],
+)
+
+prefix_rule(
+    pattern = ["yarn","run","deploy:prod"],
+    decision = "prompt",
+    justification = "Deploys to production.",
+    match = ["yarn run deploy:prod"],
+)
+
+prefix_rule(
+    pattern = ["yarn","run","deploy:production"],
+    decision = "prompt",
+    justification = "Deploys to production.",
+    match = ["yarn run deploy:production"],
+)
+
+prefix_rule(
+    pattern = ["bun","run","deploy"],
+    decision = "prompt",
+    justification = "Deploys to production.",
+    match = ["bun run deploy"],
+)
+
+prefix_rule(
+    pattern = ["bun","run","deploy:prod"],
+    decision = "prompt",
+    justification = "Deploys to production.",
+    match = ["bun run deploy:prod"],
+)
+
+prefix_rule(
+    pattern = ["bun","run","deploy:production"],
+    decision = "prompt",
+    justification = "Deploys to production.",
+    match = ["bun run deploy:production"],
+)
+
+prefix_rule(
+    pattern = ["yarn","deploy"],
+    decision = "prompt",
+    justification = "Deploys to production.",
+    match = ["yarn deploy"],
+)
+
+prefix_rule(
+    pattern = ["git","add"],
+    decision = "allow",
+    justification = "Local and undoable.",
+    match = ["git add src"],
+)
+
+prefix_rule(
+    pattern = ["git","commit"],
+    decision = "allow",
+    justification = "Local; the pre-commit checks still run.",
+    match = ["git commit -m x"],
+)

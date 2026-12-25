@@ -16,6 +16,9 @@
     ".github/assets/",
     "tests/template/",
     "scripts/template/",
+    "plugins/",
+    ".claude-plugin/",
+    ".agents/plugins/",
     "CHANGELOG.md",
     "LICENSE"
   ],

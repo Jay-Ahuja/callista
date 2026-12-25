@@ -1,0 +1,47 @@
+{
+  "permissions": {
+    "allow": [
+      "Skill(callista:build)",
+      "Skill(callista:build *)",
+      "Skill(callista:debug)",
+      "Skill(callista:debug *)",
+      "Skill(callista:interview)",
+      "Skill(callista:interview *)",
+      "Skill(callista:polish)",
+      "Skill(callista:polish *)",
+      "Skill(callista:handoff)",
+      "Skill(callista:handoff *)",
+      "Skill(callista:grilling)",
+      "Skill(callista:grilling *)",
+      "Skill(callista:explain-code)",
+      "Skill(callista:explain-code *)",
+      "Bash(git status:*)",
+      "Bash(git diff:*)",
+      "Bash(git log:*)",
+      "Bash(git show:*)",
+      "Bash(git add:*)",
+      "Bash(git commit:*)",
+      "Bash(git branch:*)",
+      "Bash(git switch:*)",
+      "Bash(git worktree list:*)",
+      "Bash(git rev-parse:*)",
+      "Bash(git worktree add:*)",
+      "Bash(git worktree remove:*)"
+    ],
+    "ask": [
+      "Bash(git push:*)",
+      "Bash(git merge:*)",
+      "Bash(git rebase:*)",
+      "Bash(git reset --hard:*)",
+      "Bash(rm -rf:*)"
+    ],
+    "deny": [
+      "Read(./.env)",
+      "Read(./.env.*)",
+      "Read(./**/.env)",
+      "Read(./**/.env.*)",
+      "Bash(git push --force:*)",
+      "Bash(git push -f:*)"
+    ]
+  }
+}

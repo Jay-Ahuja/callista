@@ -1,0 +1,47 @@
+#!/bin/sh
+# Fast checks before every commit. Installed by `npm install` through the "prepare" script
+# (git config core.hooksPath .githooks). Never skip with --no-verify: fix what it reports.
+set -e
+
+[ -z "$(git diff --cached --name-only --diff-filter=ACMRT)" ] && exit 0
+
+# 1. Formatting: the staged content, which is what gets committed. The working copy can differ (`git add`, then edit).
+#    Same files as `prettier --check .`: it respects .gitignore and .prettierignore, and skips what Prettier can't read.
+node --input-type=module - <<'JS'
+import { execFileSync } from "node:child_process";
+import * as prettier from "prettier";
+
+const git = (...args) => execFileSync("git", args, { encoding: "utf8", maxBuffer: 256 * 1024 * 1024 });
+// Each entry is ":<old mode> <new mode> <old blob> <new blob> <status>", then the path.
+const raw = git("diff", "--cached", "--raw", "-z", "--no-abbrev", "--no-renames", "--diff-filter=AMT").split("\0");
+const unstaged = new Set(git("diff", "--name-only", "-z").split("\0"));
+const bad = [];
+let partly = false;
+for (let i = 0; i + 1 < raw.length; i += 2) {
+  const [, mode, , blob] = raw[i].split(" ");
+  const file = raw[i + 1];
+  if (!mode.startsWith("100")) continue; // a symlink or submodule, not text
+  partly ||= unstaged.has(file);
+  const config = (await prettier.resolveConfig(file, { editorconfig: true })) ?? {};
+  const info = await prettier.getFileInfo(file, {
+    ignorePath: [".gitignore", ".prettierignore"],
+    plugins: config.plugins,
+  });
+  if (info.ignored || !info.inferredParser) continue;
+  try {
+    if (!(await prettier.check(git("cat-file", "blob", blob), { ...config, filepath: file }))) bad.push(file);
+  } catch (e) {
+    bad.push(`${file}: ${e.message.split("\n")[0]}`);
+  }
+}
+if (partly) console.log("pre-commit: some staged files also have unstaged edits. Lint and types check your working copy.");
+if (bad.length) {
+  console.error(`pre-commit: formatting.\n${bad.map((f) => `  ${f}`).join("\n")}`);
+  console.error("Run: npm run format, then git add the files again.");
+  process.exit(1);
+}
+JS
+
+# 2. Lint and types for the whole project (a few seconds). Unit and e2e tests run in /build and CI.
+npm run --silent lint
+npm run --silent typecheck
