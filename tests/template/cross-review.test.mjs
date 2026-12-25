@@ -137,6 +137,7 @@ test("the copy has all your work, and no ignored files, uncommitted .env files o
   git("add", "gone.mjs");
   fs.rmSync(path.join(app, "gone.mjs"));
   fs.symlinkSync(".claude/agents", path.join(app, "link"));
+  fs.symlinkSync("nowhere", path.join(app, "broken link"));
   fs.mkdirSync(path.join(app, "nested"));
   execFileSync("git", ["init", "-q"], { cwd: path.join(app, "nested") });
   write("nested/inner.txt", "another repository\n");
@@ -145,7 +146,15 @@ test("the copy has all your work, and no ignored files, uncommitted .env files o
   });
   assert.equal(r.status, 0, r.stderr);
   const known = [".claude", ".env.example", ".git", ".gitignore", ".second-review"];
-  assert.deepEqual(r.seen.files, [...known, "last.mjs", "latin1.txt", "link", "new file.mjs", "picture.bin"]);
+  assert.deepEqual(r.seen.files, [
+    ...known,
+    "broken link",
+    "last.mjs",
+    "latin1.txt",
+    "link",
+    "new file.mjs",
+    "picture.bin",
+  ]);
   for (const line of ["+export const last = 1;", "+// not committed", "+// new"])
     assert.ok(r.seen.diff.includes(line), line);
   assert.ok(!/SECRET=1[\s\S]*SECRET=1/.test(r.seen.diff), "only the one in .env.example");
@@ -158,7 +167,13 @@ test("shows only what really changed", (t) => {
   const write = (f, text) => fs.writeFileSync(path.join(app, f), text);
   git("config", "filter.shout.clean", "tr A-Z a-z");
   git("config", "filter.shout.smudge", "tr a-z A-Z");
-  git("config", "diff.noprefix", "true");
+  // Settings that change how a diff looks.
+  for (const [k, v] of [
+    ["noprefix", "true"],
+    ["submodule", "log"],
+    ["context", "0"],
+  ])
+    git("config", `diff.${k}`, v);
   write(".gitattributes", "*.key filter=shout\n");
   write("s.key", "QUIET\n");
   const lib = path.join(path.dirname(app), "lib");
@@ -185,6 +200,15 @@ test("shows only what really changed", (t) => {
     /\+Subproject commit/,
     "a newer submodule is a change",
   );
+});
+
+test("a rename that only changes capitals, before it's committed", (t) => {
+  const { app, base, git, review } = setup(t);
+  git("mv", "last.mjs", "Last.mjs");
+  const r = review(["codex", "--base", base]);
+  assert.equal(r.status, 0, r.stderr);
+  assert.ok(r.seen.files.includes("Last.mjs") && !r.seen.files.includes("last.mjs"), r.seen.files.join());
+  assert.equal(fs.existsSync(path.join(app, "Last.mjs")), true);
 });
 
 test("ignores the GIT_ variables a hook sets, which would point it at your project", (t) => {
@@ -254,6 +278,7 @@ test("says plainly when there was no review", (t) => {
     "I could not run git diff here, so I can't give a verdict.",
     "Verdict: ship / fix first",
     "Verdict: ship or fix first",
+    "Verdict: `ship`/`fix first`",
     "I can't give a verdict (ship or fix first): git diff was denied.",
     "No verdict. Ship decisions need the diff, which I could not read.",
     "",
@@ -283,7 +308,8 @@ test("accepts the ways a verdict is really written", (t) => {
     "Verdict: **Ship**",
     "Verdict: fix first\n\n- `/src/a.mjs:3` blocker",
     "Verdict: ship\n\n/src/a.mjs is fine",
-    "1. Verdict: ship",
+    "### 1. Verdict: ship",
+    "Final verdict: fix-first",
   ])
     assert.equal(review(["codex", "--base", base], { REPLY }).status, 0, REPLY);
 });
