@@ -53,16 +53,17 @@ for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"])
 process.on("uncaughtException", (e) => stop(e.message));
 
 // --- the project and the spec ---
-const git = (...args) => {
-  const r = spawnSync("git", args, { cwd: project, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
+const tryGit = (args, input) =>
+  spawnSync("git", args, { cwd: project, input, encoding: "utf8", maxBuffer: 256 * 1024 * 1024 });
+const gitOutput = (args, input) => {
+  const r = tryGit(args, input);
   if (r.status !== 0) throw new Error(`git ${args[0]} failed: ${(r.stderr || r.stdout).trim()}`);
-  return r.stdout.trim();
+  return r.stdout;
 };
+const git = (...args) => gitOutput(args).trim();
 /** The files a Git command lists, whatever is in their names. */
-const files = (command, ...args) =>
-  git(command, "-z", ...args)
-    .split("\0")
-    .filter(Boolean);
+const split = (output) => output.split("\0").filter(Boolean);
+const files = (command, ...args) => split(gitOutput([command, "-z", ...args]));
 const usage = (why) => {
   console.error(`${why}\nUsage: node scripts/build-spec.mjs <spec> [--model <name>] [--repairs <n>]`);
   process.exit(2);
@@ -370,12 +371,7 @@ function movedBranches(before) {
 
 // --- what a session may not change: its own permissions, and what checks its work ---
 /** A file as it was at a commit; empty when it wasn't there. */
-const fileAt = (commit, f) =>
-  spawnSync("git", ["show", `${commit}:${f}`], {
-    cwd: project,
-    encoding: "utf8",
-    maxBuffer: 64 * 1024 * 1024,
-  }).stdout;
+const fileAt = (commit, f) => tryGit(["show", `${commit}:${f}`]).stdout;
 /** A file as it is now; empty when it isn't there. */
 const fileNow = (f) => (fs.existsSync(path.join(project, f)) ? read(f) : "");
 /** What differs from a commit, whether or not that's committed. */
@@ -412,7 +408,6 @@ const SETTINGS =
  * what those name in turn, and files that aren't tests or settings.
  */
 function checksChanged(from, changed) {
-  const there = new Set(files("ls-tree", "-r", "--name-only", from));
   const scripts = (text) => {
     try {
       return JSON.parse(text).scripts ?? {};
@@ -420,13 +415,9 @@ function checksChanged(from, changed) {
       return {}; // it's gone, or broken: then a script that was there has changed
     }
   };
-  const packages = [...there]
+  const packages = files("ls-tree", "-r", "--name-only", from)
     .filter((f) => path.posix.basename(f) === "package.json" && !TESTS.test(f))
-    .map((f) => ({
-      f,
-      was: scripts(fileAt(from, f)),
-      is: scripts(changed.includes(f) ? fileNow(f) : fileAt(from, f)),
-    }));
+    .map((f) => ({ f, was: scripts(fileAt(from, f)), is: scripts(fileNow(f)) }));
   const found = [];
   const followed = new Set();
   // It grows while we follow it.
@@ -434,8 +425,7 @@ function checksChanged(from, changed) {
   for (const { folder, text } of texts)
     for (const word of text.split(/[\s"'`;&|()=]+/)) {
       const f = path.posix.join(folder, word);
-      if (there.has(f) && changed.includes(f) && !SETTINGS.test(f) && !titles(fileAt(from, f)).length)
-        found.push(f);
+      if (changed.includes(f) && !SETTINGS.test(f) && !titles(fileAt(from, f)).length) found.push(f);
       const named = (script) =>
         script === word || (/.\*$/.test(word) && script.startsWith(word.slice(0, -1))); // run-s "lint:*"
       for (const { f, was, is } of packages)
@@ -462,8 +452,8 @@ const uncommented = (text) => text.replace(/^[ \t]*(\/\*[\s\S]*?\*\/|(\/\/|#(?!\
 // --- warnings: these don't keep a milestone from being done, but someone should look ---
 const SKIPS =
   /(?<!\w)(?:(?:test|it|describe|suite|context)(?:\.\w+)*\.(?:skip|todo|only|fixme|skipIf|runIf|fails?)\b|(?:xit|xtest|xdescribe|fit|fdescribe)\s*\(|t\.(?:skip|todo|Skip\w*)\()|\b(?:skip|todo|only)\s*:\s*(?:true|!|["'`]|process\b)|@(?:\w+\.)*(?:skip\w*|xfail|Disabled|Ignore)\b|\b(?:pytest\.skip|self\.skipTest)\(|#\[ignore/;
-/** What's in a list and not in the other one, or fewer times there. */
-function missing(list, other, key = (x) => x) {
+/** What's in `list` more often than in `other`. */
+function without(other, list, key = (x) => x) {
   const left = [...other];
   return list.filter((x) => {
     const i = left.indexOf(key(x));
@@ -471,7 +461,7 @@ function missing(list, other, key = (x) => x) {
     return i < 0;
   });
 }
-const short = (text) => quote(text.replace(/\s+/g, " ")).slice(0, 100);
+const short = (text) => quote(text.replace(/\s+/g, " ").slice(0, 100));
 
 function warnings({ from, to }) {
   const changed = files("diff", "--name-only", "--no-renames", from, to);
@@ -484,9 +474,9 @@ function warnings({ from, to }) {
         .filter((line) => SKIPS.test(line))
         .map((line) => ({ f, line: line.trim() })),
     );
-  const skipped = missing(
-    skips(to),
+  const skipped = without(
     skips(from).map((s) => s.line),
+    skips(to),
     (s) => s.line,
   );
   // Files in languages whose tests we can't name.
@@ -502,7 +492,7 @@ function warnings({ from, to }) {
   return [
     [
       "Tests that are gone, or have another name",
-      missing(names(from), names(to)).map((n) => `"${short(n)}"`),
+      without(names(to), names(from)).map((n) => `"${short(n)}"`),
     ],
     ["Test files that are gone", gone],
     [
@@ -559,25 +549,43 @@ function setAside(m) {
   }
   m.side = side;
   save();
+  let left;
+  try {
+    left = putBack(m, side);
+  } catch (e) {
+    return `Its work is on the branch ${side}, but this folder couldn't be cleaned up: ${e.message}`;
+  }
+  return [
+    `Its work is on the branch ${side}. ${branch} is back at the last good milestone.`,
+    left.length ? `Git couldn't keep everything. The rest is in ${leftFolder(m)}: ${some(left)}.` : "",
+    fileNow(LOCAL) === local
+      ? ""
+      : `Git ignores ${LOCAL}, so it's still changed. Look at it before you go on.`,
+  ]
+    .filter(Boolean)
+    .join(" ");
+}
+const leftFolder = (m) => file("left", `m${m.number}`);
+/** Puts everything back as it was before the milestone. Returns the files that Git didn't take, which are moved. */
+function putBack(m, side) {
   const taken = files("diff", "--name-only", "--no-renames", "--diff-filter=A", m.from, side);
   git("reset", "--quiet", "--hard", m.from);
   // A session may have taken your own ignored files into Git (a local database, .env), and then the reset removes them.
-  const yours = spawnSync("git", ["check-ignore", "--stdin", "-z"], {
-    cwd: project,
-    input: taken.join("\0"),
-  });
-  for (const f of String(yours.stdout).split("\0").filter(Boolean))
-    git("restore", "--worktree", `--source=${side}`, "--", `:(literal)${f}`);
+  const yours = split(tryGit(["check-ignore", "--stdin", "-z"], taken.join("\0")).stdout);
+  if (yours.length) {
+    const from = ["--worktree", `--source=${side}`, "--pathspec-from-file=-", "--pathspec-file-nul"];
+    gitOutput(["restore", ...from], yours.map((f) => `:(literal)${f}`).join("\0"));
+  }
   // What's untracked now is what Git didn't take: files that only the session's own .gitignore ignored, and
   // repositories inside this one. `git clean` would delete them for good.
   const left = files("ls-files", "--others", "--exclude-standard");
-  const folder = file("left", `m${m.number}`);
   for (const f of left) {
-    fs.cpSync(path.join(project, f), path.join(folder, f), { recursive: true, verbatimSymlinks: true });
-    fs.rmSync(path.join(project, f), { recursive: true, force: true });
+    const [here, there] = [project, leftFolder(m)].map((folder) => path.join(folder, f.replace(/\/$/, "")));
+    fs.mkdirSync(path.dirname(there), { recursive: true });
+    const moved = spawnSync("mv", [here, there], { encoding: "utf8" }); // also to another disk, and links as they are
+    if (moved.status !== 0) throw new Error(moved.stderr.trim());
   }
-  const more = left.length ? ` Git couldn't keep everything. The rest is in ${folder}: ${some(left)}.` : "";
-  return `Its work is on the branch ${side}. ${branch} is back at the last good milestone.${more}`;
+  return left;
 }
 
 const uncommitted = (...more) => git("status", "--porcelain", "--untracked-files=normal", ...more);
@@ -707,7 +715,7 @@ for (const m of state.milestones) {
     const before = { head: git("rev-parse", "HEAD"), clean: !uncommitted(), checks: m.checks ?? [] };
     Object.assign(m, { status: "building", tries: m.tries + 1 });
     save();
-    const wrong = m.problems?.map((p) => p.split("\n")[0].replace(/\. All of its output: .*/, "")).join("; ");
+    const wrong = m.problems?.map((p) => short(p.split(/\n|\. All of its output: /)[0])).join("; ");
     say(
       wrong
         ? `${at} repairing "${m.title}" (try ${m.tries}), because ${wrong}`
@@ -724,6 +732,7 @@ for (const m of state.milestones) {
     if (guards.length) {
       m.problems = [
         `It changed ${some(guards)}. A session may not change its own permissions, or what checks its work, so there is no repair for this. If the milestone needs it, change it yourself and start over.`,
+        ...[movedBranches(others)].filter(Boolean),
       ];
       break;
     }
