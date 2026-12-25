@@ -15,44 +15,48 @@ export const BUNDLES = {
     "docs/reference/pre-commit/": "references/pre-commit/",
     "scripts/template/setup.mjs": "scripts/setup.mjs",
   },
-  build: { "scripts/cross-review.mjs": "scripts/cross-review.mjs" },
+  build: {
+    "scripts/cross-review.mjs": "scripts/cross-review.mjs",
+    ".claude/agents/reviewer.md": "references/reviewer.md", // the script reads it
+  },
   deploy: { "docs/reference/deploy-wizard.sh": "references/deploy-wizard.sh" },
   grilling: { "docs/specs/TEMPLATE.md": "references/spec-template.md" },
   "parallel-plan": { "docs/tasks/TEMPLATE.md": "references/task-template.md" },
   retro: { "scripts/template-pr.mjs": "scripts/template-pr.mjs" },
 };
-/** Files a skill uses from another skill's folder. */
-export const BORROWS = {
-  interview: { "scripts/template/setup.mjs": "../bootstrap-project/scripts/setup.mjs" },
-};
+/** Files a skill can use from another skill's folder. Its own bundle comes first. */
+export const BORROWED = { "scripts/template/setup.mjs": "../bootstrap-project/scripts/setup.mjs" };
 
-// A plugin is on in every project, also ones that have nothing to do with Callista.
-const STAND_DOWN =
-  "**If `docs/progress.md` doesn't exist, this project isn't set up for Callista, so don't follow this skill.** If the user typed its name, tell them to type `/bootstrap-project <idea>` first. Otherwise carry on with their request the way you would without it.";
-const WORKS_ANYWHERE = ["bootstrap-project", "explain-code", "grilling"];
-const INTERVIEW =
-  "**If `docs/progress.md` doesn't exist, this project isn't set up for Callista.** If the user typed this skill's name, run `node scripts/template/setup.mjs --app .` first; it adds Callista's files and changes none of theirs. Otherwise don't follow this skill, and carry on with their request the way you would without it.";
+// What a skill starts with. A plugin is on in every project, also ones that have nothing to do with Callista, and an
+// app can be opened in an agent it was never set up for.
+const SETUP =
+  "Run `git init` if this folder isn't a repository yet, then `node scripts/template/setup.mjs --app .`. It adds the files Callista needs and never changes one that's there. For each file under \"kept yours\" that isn't one of the project's own docs, compare the two and fold in what's missing, including the `Template:` line in AGENTS.md. Ask when they contradict each other.";
+const NOT_SET_UP = "**If AGENTS.md has no `Template:` line, this project isn't set up for Callista";
+const LEAVE_IT = "carry on with their request the way you would without it.";
+const STAND_DOWN = `${NOT_SET_UP}, so don't follow this skill.** If the user typed its name, tell them to type \`/bootstrap-project <idea>\` first. Otherwise ${LEAVE_IT}`;
+const INTERVIEW = `${NOT_SET_UP}.** If the user didn't type this skill's name, don't follow it: ${LEAVE_IT} If they did, set the project up first. ${SETUP}`;
+const CLAUDE_SETTINGS =
+  "**If only `.claude/settings.json` is missing,** another agent set this project up. Run `node scripts/template/setup.mjs --app .`, and tell the user what it added.";
+// A name git-guard refuses like any .env file, and that no project has, so nothing is printed when git-guard is off.
+const CODEX_GUARD =
+  "**Check that git-guard is on: run `cat .env.git-guard-check`** (there's no such file). git-guard must refuse it. If it doesn't, nothing protects this project in Codex, so stop here. Run `node scripts/template/setup.mjs --app .`, and fold in what's missing from any `.codex/` file under \"kept yours\". Then ask the user to start Codex again in this folder, trust it, approve git-guard with `/hooks`, and repeat their request.";
 
-/** The paragraph a skill starts with, or undefined. */
-export const opening = (skill) =>
-  skill === "interview" ? INTERVIEW : WORKS_ANYWHERE.includes(skill) ? undefined : STAND_DOWN;
-
-const SETUP = `**Add Callista's files first.** Run \`git init\` if this folder isn't a repository yet, then \`node scripts/template/setup.mjs --app .\`. It adds what's missing and never changes a file that's there. For each file under "kept yours" that isn't one of the project's own docs, compare the two and fold in what's missing. Ask when they contradict each other.`;
-const CODEX_SETUP = `${SETUP}
-
-**Then check that git-guard is on: run \`cat .env.git-guard-check\`** (there's no such file). git-guard must refuse it. If it doesn't, nothing protects this project yet, so stop here. Ask the user to start Codex again in this folder, trust it, approve git-guard with \`/hooks\`, and type \`/bootstrap-project\` again with their idea.`;
+/** The paragraphs a skill starts with. */
+export function opening(skill, agent) {
+  if (skill === "explain-code") return []; // it only reads, so it works anywhere
+  const setUp = { "bootstrap-project": `**Add Callista's files first.** ${SETUP}`, interview: INTERVIEW }[
+    skill
+  ];
+  return [
+    setUp ?? STAND_DOWN,
+    ...(agent === "claude" ? [CLAUDE_SETTINGS] : []),
+    ...(agent === "codex" ? [CODEX_GUARD] : []),
+  ];
+}
 
 export const SKILL_EDITS = {
   "bootstrap-project": [
     { from: "Set up a new app from this template —", to: "Set up a new app —" },
-    {
-      from: "1. **Spec first.**",
-      to: {
-        claude: `${SETUP}\n\n1. **Spec first.**`,
-        codex: `${CODEX_SETUP}\n\n1. **Spec first.**`,
-        antigravity: `${SETUP}\n\n1. **Spec first.**`,
-      },
-    },
     {
       from: "   **After copying, delete both folders from the project:** their placeholder imports break typecheck. Keep `docs/reference/deploy-wizard.sh` for `/deploy`. The harness has:",
       to: "   Copy only the files its README lists. The harness has:",
@@ -94,6 +98,10 @@ export const SKILL_EDITS = {
   ],
   retro: [
     {
+      from: 'A problem the template has already fixed becomes "copy the template\'s fix", not a new proposal.',
+      to: "A problem the template has already fixed isn't a new proposal: a fix to a skill or the reviewer comes with an update of the plugin, and any other becomes \"copy the template's fix\".",
+    },
+    {
       from: "After changing a skill or subagent in `.claude/`, run `node scripts/agent-files.mjs`, which updates the copies other agents read, and commit those too.",
       to: "The skills and the reviewer come from the Callista plugin, so a fix to one of them is a _template_ fix: never edit the installed plugin, because the next update replaces it.",
     },
@@ -102,6 +110,9 @@ export const SKILL_EDITS = {
 
 const only = (agent) =>
   `The skills come from the Callista plugin for ${agent}. In an agent that doesn't have it, follow the rules below without them.`;
+
+const NO_CLAUDE_SETTINGS =
+  "## Enforced by .claude/settings.json (Claude Code only)\n\nThis project gets that file when it's set up for Claude Code too.\n";
 
 /** Edits to the files setup writes into an app. */
 export const APP_EDITS = {
@@ -125,6 +136,24 @@ export const APP_EDITS = {
     },
   ],
   "docs/guardrails.md": [
+    {
+      from: "## Enforced by .claude/settings.json\n\n- **Blocked:** reading `.env` files, force-pushing.\n- **Needs your approval each time:** push, merge, rebase, `reset --hard`, `rm -rf`.\n- **Pre-approved:** read-only git commands, add and commit. Bootstrap adds the project's check, build, e2e and seed commands.\n",
+      to: {
+        claude:
+          "## Enforced by .claude/settings.json\n\n- **Blocked:** reading `.env` files, force-pushing.\n- **Needs your approval each time:** push, merge, rebase, `reset --hard`, `rm -rf`.\n- **Pre-approved:** read-only git commands, add and commit. Bootstrap adds the project's check, build, e2e and seed commands.\n",
+        codex: NO_CLAUDE_SETTINGS,
+        antigravity: NO_CLAUDE_SETTINGS,
+      },
+    },
+    {
+      from: " _(To stop the permission prompt as well, move `Bash(git merge:*)` from `ask` to `allow` in .claude/settings.json. Codex always asks.)_",
+      to: {
+        claude:
+          " _(To stop the permission prompt as well, move `Bash(git merge:*)` from `ask` to `allow` in .claude/settings.json.)_",
+        codex: " _(Codex still asks you each time.)_",
+        antigravity: "",
+      },
+    },
     {
       from: "## Enforced by the git-guard hook (.claude/hooks/git-guard.mjs)\n",
       to: {

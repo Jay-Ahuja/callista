@@ -3,7 +3,7 @@ name: debug
 description: Find and fix a bug methodically — reproduce, locate the root cause with evidence, lock it in with a test that fails, fix, verify, record the gotcha. Use when the user reports something broken, wrong or failing, in plain words or with an error.
 ---
 
-**If `docs/progress.md` doesn't exist, this project isn't set up for Callista, so don't follow this skill.** If the user typed its name, tell them to type `/bootstrap-project <idea>` first. Otherwise carry on with their request the way you would without it.
+**If AGENTS.md has no `Template:` line, this project isn't set up for Callista, so don't follow this skill.** If the user typed its name, tell them to type `/bootstrap-project <idea>` first. Otherwise carry on with their request the way you would without it.
 
 Bug: (the text typed after this skill's name, or the request you started it for)
 

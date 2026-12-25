@@ -7,9 +7,11 @@ disable-model-invocation: true
 
 **Only the user starts this skill.** If they didn't type its name, stop here and reply with the command to type.
 
-Idea: $ARGUMENTS
+**Add Callista's files first.** Run `git init` if this folder isn't a repository yet, then `node "${CLAUDE_SKILL_DIR}/scripts/setup.mjs" --app .`. It adds the files Callista needs and never changes one that's there. For each file under "kept yours" that isn't one of the project's own docs, compare the two and fold in what's missing, including the `Template:` line in AGENTS.md. Ask when they contradict each other.
 
-**Add Callista's files first.** Run `git init` if this folder isn't a repository yet, then `node "${CLAUDE_SKILL_DIR}/scripts/setup.mjs" --app .`. It adds what's missing and never changes a file that's there. For each file under "kept yours" that isn't one of the project's own docs, compare the two and fold in what's missing. Ask when they contradict each other.
+**If only `.claude/settings.json` is missing,** another agent set this project up. Run `node "${CLAUDE_SKILL_DIR}/scripts/setup.mjs" --app .`, and tell the user what it added.
+
+Idea: $ARGUMENTS
 
 1. **Spec first.**
    - If an approved spec for this app is in `docs/specs/`, use it and skip the interview.

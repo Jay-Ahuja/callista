@@ -299,6 +299,18 @@ test("says plainly when there was no review", (t) => {
   no(review(["claude", "--base", base]), /reviewer\.md/);
 });
 
+test("no review without the reviewer's instructions, instead of one by an agent that was told nothing", (t) => {
+  const { app, base, review } = setup(t);
+  fs.rmSync(path.join(app, ".claude/agents/reviewer.md"));
+  const r = review(["codex", "--base", base]);
+  assert.equal(r.status, 1);
+  assert.match(
+    r.stderr,
+    /No second review\. The reviewer's instructions \(\.claude\/agents\/reviewer\.md\) are missing/,
+  );
+  assert.equal(r.seen, null, "the agent wasn't started");
+});
+
 test("accepts the ways a verdict is really written", (t) => {
   const { base, review } = setup(t);
   for (const REPLY of [

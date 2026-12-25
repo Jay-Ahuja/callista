@@ -36,6 +36,14 @@ your apps ── /retro ──▶ docs/retro-for-template.md ──▶ template 
 
 Tags matter: `/template-sync` uses them to compare versions. Never move or delete a published tag. (GitHub's "Use this template" doesn't copy tags; forks do. That's why the guide recommends forking.)
 
+## What nobody has checked about the plugins
+
+Check these before telling anyone to install one:
+
+- **No agent session has run with these builds.** The behaviour tests use the template's files, not a plugin.
+- **Codex:** that typing `$callista:build` starts the skill. Codex lists it under that name.
+- **Antigravity:** everything. In particular, a plugin's hook runs from the plugin's folder, so git-guard learns the project's folder only from `cwd` in the hook's input. The documentation doesn't say that field is there. Without it, git-guard refuses to delete anything in the project by its full path.
+
 ## Things to watch
 
 | Signal                                                | Meaning                                                                     | Action                                                                                                                                    |

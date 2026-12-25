@@ -15,7 +15,7 @@
 // Every plugin's bootstrap-project skill carries app-files/, which its setup script adds to an app.
 import fs from "node:fs";
 import path from "node:path";
-import { APP_EDITS, BORROWS, BUNDLES, LEFT_OUT, SKILL_EDITS, opening } from "./plugin-edits.mjs";
+import { APP_EDITS, BORROWED, BUNDLES, LEFT_OUT, SKILL_EDITS, opening } from "./plugin-edits.mjs";
 
 const ROOT = path.resolve(import.meta.dirname, "../..");
 const CHECK = process.argv.includes("--check");
@@ -86,22 +86,24 @@ function skillText(name, agent) {
   let text = read(file).replace(/^<!-- Generated from .* -->\n\n/m, "");
   text = applyEdits(file, text, SKILL_EDITS[name], agent);
 
-  const start = opening(name);
-  const files = { ...BUNDLES[name], ...BORROWS[name] };
+  const files = Object.entries({ ...BORROWED, ...BUNDLES[name] });
+  const bundled = (t) =>
+    files.reduce(
+      (t, [source, target]) =>
+        t
+          .split(`node ${source}`)
+          .map((part) => part.replaceAll(source, `${HERE}/${target}`))
+          .join(`node "${HERE}/${target}"`),
+      t,
+    );
+  text = bundled(text);
+  const start = opening(name, agent).map(bundled);
   const dir = AGENTS[agent].dir;
-  const notes = [];
-  if (start) notes.push(start);
-  if (dir === "<skill>" && Object.keys(files).length)
-    notes.push("Below, `<skill>` is the folder this SKILL.md is in. Write out its full path in commands.");
-  const notesText = notes.map((n) => `${n}\n\n`).join("");
+  if (dir === "<skill>" && [text, ...start].some((t) => t.includes(HERE)))
+    start.unshift("Below, `<skill>` is the folder this SKILL.md is in. Write out its full path in commands.");
   const at = ONLY_USER.exec(text) ?? /^---\n[\s\S]*?\n---\n\n/.exec(text);
-  text = text.slice(0, at.index + at[0].length) + notesText + text.slice(at.index + at[0].length);
-
-  for (const [source, target] of Object.entries(files))
-    text = text
-      .split(`node ${source}`)
-      .map((part) => part.replaceAll(source, `${HERE}/${target}`))
-      .join(`node "${HERE}/${target}"`);
+  const end = at.index + at[0].length;
+  text = text.slice(0, end) + start.map((p) => `${p}\n\n`).join("") + text.slice(end);
   noTemplateFiles(file, text);
   return inAgentsWords(text, agent).replaceAll(HERE, () => dir);
 }
@@ -171,7 +173,12 @@ const MANIFEST = {
 const INSTALL = {
   claude: `claude plugin marketplace add Jay-Ahuja/callista\nclaude plugin install ${NAME}@${NAME}`,
   codex: `codex plugin marketplace add Jay-Ahuja/callista\ncodex plugin add ${NAME}@${NAME}`,
-  antigravity: `agy plugin install ${REPO}/plugins/antigravity`,
+  antigravity: `git clone ${REPO}\nagy plugin install ./callista/plugins/antigravity`,
+};
+const UPDATE = {
+  claude: `claude plugin marketplace update ${NAME}\nclaude plugin update ${NAME}@${NAME}`,
+  codex: `codex plugin marketplace upgrade ${NAME}\ncodex plugin add ${NAME}@${NAME}`,
+  antigravity: "git -C callista pull\nagy plugin install ./callista/plugins/antigravity",
 };
 const TITLE = { claude: "Claude Code", codex: "Codex", antigravity: "Antigravity" };
 const PROTECTION = {
@@ -202,15 +209,21 @@ Open ${TITLE[agent]} in a new, empty folder and type:
 /bootstrap-project a reading list where I add books and mark them read
 \`\`\`
 
-It first adds the files Callista keeps in each app: AGENTS.md, the testing, frontend and backend rules, and the project docs. It never changes a file that's already there. In a project without them, the other skills stand down.
+It first adds the files Callista keeps in each app: AGENTS.md, the testing, frontend and backend rules, and the project docs. It never changes a file that's already there. In a project without them, the skills stand down, except \`/explain-code\`, which only reads.
 
 ## Good to know
 
 ${PROTECTION[agent]}
 
-Updating the plugin updates the skills. It doesn't update the files in your apps.
-
 An app made from the Callista template already has its own copy of the skills. Don't use the plugin there.
+
+## Update
+
+\`\`\`sh
+${UPDATE[agent]}
+\`\`\`
+
+This updates the plugin. It doesn't update the files it added to your apps.
 
 The full guide: ${REPO}/blob/main/docs/GUIDE.md. This folder is built from the files in ${REPO}, so send changes there.
 `,
@@ -337,20 +350,19 @@ if (CHECK && changes.length) {
   );
   process.exit(1);
 }
-if (!CHECK)
-  for (const [f] of changes) {
-    const at = path.join(ROOT, f);
-    const file = out.get(f);
-    if (file) {
-      fs.mkdirSync(path.dirname(at), { recursive: true });
-      fs.writeFileSync(at, file.content);
-      fs.chmodSync(at, file.executable ? 0o755 : 0o644);
-    } else {
-      fs.rmSync(at);
-      for (let d = path.dirname(f); !fs.readdirSync(path.join(ROOT, d)).length; d = path.dirname(d))
-        fs.rmdirSync(path.join(ROOT, d));
-    }
+for (const [f] of changes) {
+  const at = path.join(ROOT, f);
+  const file = out.get(f);
+  if (file) {
+    fs.mkdirSync(path.dirname(at), { recursive: true });
+    fs.writeFileSync(at, file.content);
+    fs.chmodSync(at, file.executable ? 0o755 : 0o644);
+  } else {
+    fs.rmSync(at);
+    for (let d = path.dirname(f); !fs.readdirSync(path.join(ROOT, d)).length; d = path.dirname(d))
+      fs.rmdirSync(path.join(ROOT, d));
   }
+}
 console.log(
   CHECK ? `plugins: ok (${out.size} files)` : `plugins: ${changes.length} changed, ${out.size} in total`,
 );

@@ -7,11 +7,11 @@ description: Set up a new app — scope, stack, scaffolding, unit + browser test
 
 Below, `<skill>` is the folder this SKILL.md is in. Write out its full path in commands.
 
+**Add Callista's files first.** Run `git init` if this folder isn't a repository yet, then `node "<skill>/scripts/setup.mjs" --app .`. It adds the files Callista needs and never changes one that's there. For each file under "kept yours" that isn't one of the project's own docs, compare the two and fold in what's missing, including the `Template:` line in AGENTS.md. Ask when they contradict each other.
+
+**Check that git-guard is on: run `cat .env.git-guard-check`** (there's no such file). git-guard must refuse it. If it doesn't, nothing protects this project in Codex, so stop here. Run `node "<skill>/scripts/setup.mjs" --app .`, and fold in what's missing from any `.codex/` file under "kept yours". Then ask the user to start Codex again in this folder, trust it, approve git-guard with `/hooks`, and repeat their request.
+
 Idea: (the text typed after this skill's name, or the request you started it for)
-
-**Add Callista's files first.** Run `git init` if this folder isn't a repository yet, then `node "<skill>/scripts/setup.mjs" --app .`. It adds what's missing and never changes a file that's there. For each file under "kept yours" that isn't one of the project's own docs, compare the two and fold in what's missing. Ask when they contradict each other.
-
-**Then check that git-guard is on: run `cat .env.git-guard-check`** (there's no such file). git-guard must refuse it. If it doesn't, nothing protects this project yet, so stop here. Ask the user to start Codex again in this folder, trust it, approve git-guard with `/hooks`, and type `$callista:bootstrap-project` again with their idea.
 
 1. **Spec first.**
    - If an approved spec for this app is in `docs/specs/`, use it and skip the interview.

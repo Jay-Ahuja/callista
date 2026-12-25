@@ -4,6 +4,10 @@ description: The interview technique behind /callista:interview and /callista:bo
 user-invocable: false
 ---
 
+**If AGENTS.md has no `Template:` line, this project isn't set up for Callista, so don't follow this skill.** If the user typed its name, tell them to type `/callista:bootstrap-project <idea>` first. Otherwise carry on with their request the way you would without it.
+
+**If only `.claude/settings.json` is missing,** another agent set this project up. Run `node "${CLAUDE_SKILL_DIR}/../bootstrap-project/scripts/setup.mjs" --app .`, and tell the user what it added.
+
 # Grilling: decisions first, then a spec
 
 Reach a shared, written understanding of what will be built **before any code exists**. Ask for decisions; never guess them. **Write no application code here** (throwaway prototypes in step 3 are the exception).

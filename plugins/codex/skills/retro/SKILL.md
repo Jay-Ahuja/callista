@@ -5,9 +5,11 @@ description: After a session or milestone, find what slowed the work down or let
 
 **Only the user starts this skill.** If they didn't type its name, stop here and reply with the command to type.
 
-**If `docs/progress.md` doesn't exist, this project isn't set up for Callista, so don't follow this skill.** If the user typed its name, tell them to type `$callista:bootstrap-project <idea>` first. Otherwise carry on with their request the way you would without it.
-
 Below, `<skill>` is the folder this SKILL.md is in. Write out its full path in commands.
+
+**If AGENTS.md has no `Template:` line, this project isn't set up for Callista, so don't follow this skill.** If the user typed its name, tell them to type `$callista:bootstrap-project <idea>` first. Otherwise carry on with their request the way you would without it.
+
+**Check that git-guard is on: run `cat .env.git-guard-check`** (there's no such file). git-guard must refuse it. If it doesn't, nothing protects this project in Codex, so stop here. Run `node "<skill>/../bootstrap-project/scripts/setup.mjs" --app .`, and fold in what's missing from any `.codex/` file under "kept yours". Then ask the user to start Codex again in this folder, trust it, approve git-guard with `/hooks`, and repeat their request.
 
 Retro on: (the text typed after this skill's name, or the request you started it for)
 
@@ -15,7 +17,7 @@ The goal isn't a diary. It's to change the environment so the same problem can't
 
 ## 1. Gather evidence (read-only)
 
-Start by checking the template version in AGENTS.md against the template's CHANGELOG, if you can reach it. A problem the template has already fixed becomes "copy the template's fix", not a new proposal.
+Start by checking the template version in AGENTS.md against the template's CHANGELOG, if you can reach it. A problem the template has already fixed isn't a new proposal: a fix to a skill or the reviewer comes with an update of the plugin, and any other becomes "copy the template's fix".
 
 Use whatever exists, in this order. With no conversation history (a new session), rely on git, reviews and docs, and say which checks you couldn't do.
 

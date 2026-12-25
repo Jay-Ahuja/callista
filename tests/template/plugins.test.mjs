@@ -117,13 +117,94 @@ test("commands are written the way each agent takes them", () => {
   assert.match(skill("codex", "build"), /Spawn the `reviewer` subagent/);
 });
 
-test("skills that need a Callista project stand down in any other project", () => {
-  const anywhere = ["bootstrap-project", "explain-code", "grilling"];
-  for (const agent of AGENTS)
+test("skills stand down in a project that isn't set up; setup leaves the mark they look for", (t) => {
+  for (const agent of AGENTS) {
     for (const name of SHIPPED) {
-      const says = skill(agent, name).includes("If `docs/progress.md` doesn't exist");
-      assert.equal(says, !anywhere.includes(name), `${agent}/${name}`);
+      const says = skill(agent, name).includes("**If AGENTS.md has no `Template:` line");
+      assert.equal(says, !["bootstrap-project", "explain-code"].includes(name), `${agent}/${name}`);
     }
+    const app = temp(t, "project");
+    setup(agent, app);
+    assert.match(read(app, "AGENTS.md"), /^Template: /m);
+  }
+});
+
+test("bootstrap and interview both set the project up in full, whichever comes first", () => {
+  for (const agent of AGENTS)
+    for (const name of ["bootstrap-project", "interview"]) {
+      const start = skill(agent, name).split(/^1\. /m)[0];
+      for (const step of ["`git init`", "setup.mjs", "kept yours", "`Template:` line"])
+        assert.ok(start.includes(step), `${agent}/${name}: ${step}`);
+    }
+});
+
+test("claude: an app that another agent's plugin set up gets the settings it lacks", () => {
+  // Not only build: /interview on its own goes on in a project that's already set up.
+  for (const name of SHIPPED.filter((s) => !["explain-code", "bootstrap-project"].includes(s)))
+    assert.match(skill("claude", name), /If only `\.claude\/settings\.json` is missing/, name);
+  for (const agent of ["codex", "antigravity"])
+    assert.doesNotMatch(skill(agent, "build"), /If only `\.claude\/settings/);
+});
+
+test("a skill explains <skill> when it uses it, and only then", () => {
+  for (const agent of ["codex", "antigravity"])
+    for (const name of SHIPPED) {
+      const text = skill(agent, name);
+      assert.equal(text.includes("`<skill>` is the folder"), text.includes("<skill>/"), `${agent}/${name}`);
+    }
+});
+
+test("the second review runs in an app that a plugin set up, with the reviewer's instructions, or the app's own if it has them", (t) => {
+  const rule = "You are a strict, read-only code reviewer.";
+  for (const agent of AGENTS) {
+    const dir = temp(t, "second-review");
+    const app = path.join(dir, "app");
+    const git = (...a) =>
+      execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", ...a], { cwd: app });
+    fs.mkdirSync(app);
+    git("init", "-q");
+    setup(agent, app);
+    git("add", "-A");
+    git("commit", "-qm", "base");
+    fs.writeFileSync(path.join(app, "new.txt"), "a change\n");
+    fs.mkdirSync(path.join(dir, "bin"));
+    // Takes the prompt on stdin and prints its reply, like claude 2.1.354 (see cross-review.test.mjs).
+    fs.writeFileSync(
+      path.join(dir, "bin/claude"),
+      `#!/usr/bin/env node
+if (process.argv[2] === "--version") { console.log("stand-in 1.0"); process.exit(0); }
+const prompt = require("fs").readFileSync(0, "utf8");
+console.log("- **Verdict:** ship\\n- told to be strict: " + prompt.includes(${JSON.stringify(rule)}) + ", the app's way: " + prompt.includes("Review it our way."));
+`,
+      { mode: 0o755 },
+    );
+    const script = path.join(plugin(agent), "skills/build/scripts/cross-review.mjs");
+    const review = () => {
+      const r = spawnSync("node", [script, "claude", "--base", "HEAD"], {
+        cwd: app,
+        input: "Goal: a change",
+        encoding: "utf8",
+        env: { ...process.env, PATH: `${path.join(dir, "bin")}:${process.env.PATH}` },
+      });
+      assert.equal(r.status, 0, `${agent}: ${r.stderr}`);
+      return r.stdout;
+    };
+    assert.match(review(), /told to be strict: true, the app's way: false/, agent);
+    fs.mkdirSync(path.join(app, ".claude/agents"), { recursive: true });
+    fs.writeFileSync(path.join(app, ".claude/agents/reviewer.md"), "Review it our way.\n");
+    assert.match(review(), /told to be strict: false, the app's way: true/, agent);
+  }
+});
+
+test("guardrails only tells people to edit settings their app has", (t) => {
+  for (const agent of AGENTS) {
+    const app = temp(t, "project");
+    setup(agent, app);
+    const text = read(app, "docs/guardrails.md");
+    const has = fs.existsSync(path.join(app, ".claude/settings.json"));
+    assert.equal(text.includes("Bash(git merge:*)"), has, agent);
+    assert.equal(text.includes("- **Blocked:** reading `.env` files, force-pushing."), has, agent);
+  }
 });
 
 test("skills only the user starts are still marked in each build", () => {
@@ -211,12 +292,19 @@ test("codex: the plugin has no hook; setup puts git-guard, its rules and the rev
   assert.match(read(app, ".codex/agents/reviewer.toml"), /name = "reviewer"/);
 });
 
-test("codex: bootstrap checks that git-guard is on every time, with a command that's safe when it isn't", (t) => {
-  const text = skill("codex", "bootstrap-project");
-  const [, command] = /check that git-guard is on: run `([^`]+)`/i.exec(text);
-  assert.ok(text.indexOf(command) < text.indexOf("1. **Spec first.**"), "before any other step");
-  // Interviewing first runs setup too, so "did setup just add the hook?" isn't the question to ask.
-  assert.doesNotMatch(text, /If it added/);
+test("codex: every skill but explain-code first checks that git-guard is on, with a command that's safe when it isn't", (t) => {
+  const check = /check that git-guard is on: run `([^`]+)`/i;
+  for (const name of SHIPPED) {
+    const found = check.exec(skill("codex", name));
+    assert.equal(found !== null, name !== "explain-code", name);
+    if (found)
+      assert.ok(
+        found.index < skill("codex", name).search(/^(1\.|## 1|# Grilling)/m) || name === "grilling",
+        name,
+      );
+  }
+  for (const agent of ["claude", "antigravity"]) assert.doesNotMatch(skill(agent, "build"), check);
+  const [, command] = check.exec(skill("codex", "bootstrap-project"));
   const app = temp(t, "project");
   execFileSync("git", ["init", "-q"], { cwd: app });
   setup("codex", app);
@@ -326,8 +414,19 @@ test("setup fails loudly when it can't write a file, instead of saying you alrea
   fs.mkdirSync(path.join(app, "docs"), { mode: 0o500 });
   const r = setup("claude", app);
   fs.chmodSync(path.join(app, "docs"), 0o700);
-  assert.notEqual(r.status, 0);
+  assert.equal(r.status, 1);
   assert.match(r.out, /EACCES/);
+  assert.match(r.out, /added: [1-9]/, "says what it did add");
+});
+
+test("setup refuses arguments it doesn't know, instead of using the folder you're in", (t) => {
+  for (const args of [["--app=elsewhere"], ["--app"], ["elsewhere"], ["--app", "x", "y"]]) {
+    const cwd = temp(t, "project");
+    const r = spawnSync("node", [path.join(plugin("claude"), SETUP), ...args], { cwd, encoding: "utf8" });
+    assert.equal(r.status, 2, args.join(" "));
+    assert.match(r.stderr, /Usage/);
+    assert.deepEqual(walk(cwd), []);
+  }
 });
 
 test("setup refuses your home folder", (t) => {
@@ -366,13 +465,12 @@ test("the build stops when the text an edit replaces has changed, and writes not
   const dir = copyOfTemplate(t);
   change(
     path.join(dir, ".claude/skills/bootstrap-project/SKILL.md"),
-    "1. **Spec first.**",
-    "1. **The spec comes first.**",
+    "Set up a new app from this template —",
+    "Set up an app from this template —",
   );
   const r = build(dir);
   assert.equal(r.status, 1);
-  assert.match(r.stderr, /bootstrap-project\/SKILL\.md.*Spec first/s);
-  assert.match(skill("claude", "bootstrap-project"), /Spec first/);
+  assert.match(r.stderr, /bootstrap-project\/SKILL\.md.*Set up a new app from this template/s);
   assert.equal(
     read(dir, "plugins/claude/skills/bootstrap-project/SKILL.md"),
     skill("claude", "bootstrap-project"),

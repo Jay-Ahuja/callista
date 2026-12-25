@@ -3,7 +3,7 @@ name: handoff
 description: End-of-session save point — record verified state and the next step in docs/progress.md so a fresh session can pick up instantly. Use when the user is done for the day or is about to switch projects.
 ---
 
-**If `docs/progress.md` doesn't exist, this project isn't set up for Callista, so don't follow this skill.** If the user typed its name, tell them to type `/bootstrap-project <idea>` first. Otherwise carry on with their request the way you would without it.
+**If AGENTS.md has no `Template:` line, this project isn't set up for Callista, so don't follow this skill.** If the user typed its name, tell them to type `/bootstrap-project <idea>` first. Otherwise carry on with their request the way you would without it.
 
 1. Run `git status` and `git log --oneline -10`. Note any uncommitted work and ask whether to commit it. Run `git worktree list` and mention any leftover worktrees.
 2. Run the checks and e2e from AGENTS.md so the state you record is verified, not assumed.

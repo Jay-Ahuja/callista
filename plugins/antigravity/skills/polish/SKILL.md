@@ -3,7 +3,7 @@ name: polish
 description: Quality pass on the running app before showing it to anyone — screenshots of every state, responsiveness, accessibility, perceived speed, copy and rough edges. Use when the user wants the app or a screen to look or feel finished.
 ---
 
-**If `docs/progress.md` doesn't exist, this project isn't set up for Callista, so don't follow this skill.** If the user typed its name, tell them to type `/bootstrap-project <idea>` first. Otherwise carry on with their request the way you would without it.
+**If AGENTS.md has no `Template:` line, this project isn't set up for Callista, so don't follow this skill.** If the user typed its name, tell them to type `/bootstrap-project <idea>` first. Otherwise carry on with their request the way you would without it.
 
 Polish: (the text typed after this skill's name, or the request you started it for) (if empty, the screens touched by recent commits).
 

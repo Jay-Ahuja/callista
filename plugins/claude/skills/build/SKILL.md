@@ -4,7 +4,9 @@ description: Default loop for building a feature or change end to end in one ses
 argument-hint: <what to build> | <docs/specs/file.md> milestone <n>
 ---
 
-**If `docs/progress.md` doesn't exist, this project isn't set up for Callista, so don't follow this skill.** If the user typed its name, tell them to type `/callista:bootstrap-project <idea>` first. Otherwise carry on with their request the way you would without it.
+**If AGENTS.md has no `Template:` line, this project isn't set up for Callista, so don't follow this skill.** If the user typed its name, tell them to type `/callista:bootstrap-project <idea>` first. Otherwise carry on with their request the way you would without it.
+
+**If only `.claude/settings.json` is missing,** another agent set this project up. Run `node "${CLAUDE_SKILL_DIR}/../bootstrap-project/scripts/setup.mjs" --app .`, and tell the user what it added.
 
 Build: $ARGUMENTS
 

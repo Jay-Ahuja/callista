@@ -6,6 +6,8 @@ disable-slash-command: true
 
 Below, `<skill>` is the folder this SKILL.md is in. Write out its full path in commands.
 
+**If AGENTS.md has no `Template:` line, this project isn't set up for Callista, so don't follow this skill.** If the user typed its name, tell them to type `/bootstrap-project <idea>` first. Otherwise carry on with their request the way you would without it.
+
 # Grilling: decisions first, then a spec
 
 Reach a shared, written understanding of what will be built **before any code exists**. Ask for decisions; never guess them. **Write no application code here** (throwaway prototypes in step 3 are the exception).

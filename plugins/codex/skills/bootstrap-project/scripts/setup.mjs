@@ -10,7 +10,11 @@ import os from "node:os";
 import path from "node:path";
 
 const args = process.argv.slice(2);
-const APP = path.resolve(args.includes("--app") ? args[args.indexOf("--app") + 1] : ".");
+if (args.length !== 0 && !(args.length === 2 && args[0] === "--app")) {
+  console.error("Usage: node setup.mjs --app <folder>");
+  process.exit(2);
+}
+const APP = path.resolve(args[1] ?? ".");
 const FILES = path.resolve(import.meta.dirname, "../app-files");
 
 if (fs.existsSync(APP) && fs.realpathSync(APP) === fs.realpathSync(os.homedir())) {
@@ -29,9 +33,7 @@ const target = (stored) =>
 const added = [];
 const same = [];
 const kept = [];
-for (const e of fs.readdirSync(FILES, { recursive: true, withFileTypes: true })) {
-  if (!e.isFile()) continue;
-  const source = path.join(e.parentPath, e.name);
+function add(source) {
   const file = target(path.relative(FILES, source));
   const to = path.join(APP, file);
   fs.mkdirSync(path.dirname(to), { recursive: true });
@@ -45,8 +47,19 @@ for (const e of fs.readdirSync(FILES, { recursive: true, withFileTypes: true }))
     else kept.push(`${file}  compare with ${source}`);
   }
 }
+let failure;
+try {
+  for (const e of fs.readdirSync(FILES, { recursive: true, withFileTypes: true }))
+    if (e.isFile()) add(path.join(e.parentPath, e.name));
+} catch (error) {
+  failure = error;
+}
 const list = (title, files) =>
   console.log([`${title}: ${files.length}`, ...files.sort().map((f) => `  ${f}`)].join("\n"));
 list("added", added);
 list("kept yours", kept);
 console.log(`already there: ${same.length}`);
+if (failure) {
+  console.error(`setup: stopped before it was done. ${failure.message}`);
+  process.exit(1);
+}

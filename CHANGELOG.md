@@ -12,12 +12,12 @@ Each entry says what changed and the real problem that prompted it. Apps record 
 
 ### Plugins for Claude Code, Codex and Antigravity (not ready to install yet)
 
-Using Callista meant copying the whole template into every app, and pulling each skill fix into each app with `/template-sync`. A plugin is installed once and updates by itself.
+Using Callista meant copying the whole template into every app, and pulling each skill fix into each app with `/template-sync`. A plugin is installed once for all your apps, and one update brings its skills up to date in every one of them.
 
 - **Three plugins, built from the same files as the template** (`scripts/template/plugins.mjs`, output in `plugins/`). `.claude/` stays the one place you edit. CI fails when a build is out of date, and the build stops when a skill points at a file the plugin wouldn't have.
 - **`/bootstrap-project` adds each app's own files** (`scripts/template/setup.mjs`): AGENTS.md, the rules, settings and project docs. It never changes a file that's there.
-- **Skills stand down in projects that aren't set up for Callista,** because an installed plugin is on in every project. git-guard isn't limited like that: in Claude Code and Antigravity it protects every project.
-- **In Codex, the reviewer, git-guard and its approval rules go into the app, not the plugin.** git-guard relies on the rules it was made with. If only one of them were updated, a risky command could run without anyone being asked.
+- **Skills stand down in projects that aren't set up for Callista** (no `Template:` line in AGENTS.md), because an installed plugin is on in every project. git-guard isn't limited like that: in Claude Code and Antigravity it protects every project.
+- **In Codex, the reviewer, git-guard and its approval rules go into the app, not the plugin.** git-guard relies on the rules it was made with. If only one of them were updated, a risky command could run without anyone being asked. Every Codex skill that changes something first checks that git-guard is on, and stops if it isn't.
 - **Not done yet:** the behaviour tests don't cover the plugins, no app has been built with one, and nothing updates the files setup wrote. `/template-sync` is left out of the plugins until it can. The Antigravity plugin follows its documentation and has never been installed.
 
 **To upgrade an app:** nothing to do. The template works as before, and new apps made from it don't get `plugins/`.

@@ -5,9 +5,9 @@ description: Parallel mode, step 1 — split a feature into independent tasks wi
 
 **Only the user starts this skill.** If they didn't type its name, stop here and reply with the command to type.
 
-**If `docs/progress.md` doesn't exist, this project isn't set up for Callista, so don't follow this skill.** If the user typed its name, tell them to type `/bootstrap-project <idea>` first. Otherwise carry on with their request the way you would without it.
-
 Below, `<skill>` is the folder this SKILL.md is in. Write out its full path in commands.
+
+**If AGENTS.md has no `Template:` line, this project isn't set up for Callista, so don't follow this skill.** If the user typed its name, tell them to type `/bootstrap-project <idea>` first. Otherwise carry on with their request the way you would without it.
 
 Feature: (the text typed after this skill's name, or the request you started it for)
 

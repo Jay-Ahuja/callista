@@ -4,7 +4,9 @@ description: Plan before building — grill the user about an app, feature or ch
 argument-hint: <idea or feature> | <docs/specs/file.md to revise> [quick]
 ---
 
-**If `docs/progress.md` doesn't exist, this project isn't set up for Callista.** If the user typed this skill's name, run `node "${CLAUDE_SKILL_DIR}/../bootstrap-project/scripts/setup.mjs" --app .` first; it adds Callista's files and changes none of theirs. Otherwise don't follow this skill, and carry on with their request the way you would without it.
+**If AGENTS.md has no `Template:` line, this project isn't set up for Callista.** If the user didn't type this skill's name, don't follow it: carry on with their request the way you would without it. If they did, set the project up first. Run `git init` if this folder isn't a repository yet, then `node "${CLAUDE_SKILL_DIR}/../bootstrap-project/scripts/setup.mjs" --app .`. It adds the files Callista needs and never changes one that's there. For each file under "kept yours" that isn't one of the project's own docs, compare the two and fold in what's missing, including the `Template:` line in AGENTS.md. Ask when they contradict each other.
+
+**If only `.claude/settings.json` is missing,** another agent set this project up. Run `node "${CLAUDE_SKILL_DIR}/../bootstrap-project/scripts/setup.mjs" --app .`, and tell the user what it added.
 
 Interview about: $ARGUMENTS
 

@@ -5,7 +5,7 @@ description: Every few milestones, find where the codebase is decaying (shallow 
 
 **Only the user starts this skill.** If they didn't type its name, stop here and reply with the command to type.
 
-**If `docs/progress.md` doesn't exist, this project isn't set up for Callista, so don't follow this skill.** If the user typed its name, tell them to type `/bootstrap-project <idea>` first. Otherwise carry on with their request the way you would without it.
+**If AGENTS.md has no `Template:` line, this project isn't set up for Callista, so don't follow this skill.** If the user typed its name, tell them to type `/bootstrap-project <idea>` first. Otherwise carry on with their request the way you would without it.
 
 Review: (the text typed after this skill's name, or the request you started it for)
 

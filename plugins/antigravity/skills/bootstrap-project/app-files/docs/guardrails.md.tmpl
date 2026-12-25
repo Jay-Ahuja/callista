@@ -2,11 +2,9 @@
 
 What is enforced, what is pre-approved, and what is only an instruction. The first two sections describe Claude Code; the third says what differs in Codex and Antigravity.
 
-## Enforced by .claude/settings.json
+## Enforced by .claude/settings.json (Claude Code only)
 
-- **Blocked:** reading `.env` files, force-pushing.
-- **Needs your approval each time:** push, merge, rebase, `reset --hard`, `rm -rf`.
-- **Pre-approved:** read-only git commands, add and commit. Bootstrap adds the project's check, build, e2e and seed commands.
+This project gets that file when it's set up for Claude Code too.
 
 ## Enforced by the git-guard hook (in the Callista plugin)
 
@@ -33,7 +31,7 @@ Permission rules match how a command is written. The hook splits a command the w
 <!-- Pick one. /review-integrate reads this. -->
 
 - [x] Ask me before merging (default).
-- [ ] Merge task branches into **local** main without asking when every review says ship and all checks, build and e2e pass. Never push. _(To stop the permission prompt as well, move `Bash(git merge:*)` from `ask` to `allow` in .claude/settings.json. Codex always asks.)_
+- [ ] Merge task branches into **local** main without asking when every review says ship and all checks, build and e2e pass. Never push.
 
 You can also approve a single run with `/review-integrate merge`.
 

@@ -48,8 +48,14 @@ if (top.status !== 0) stop("This folder isn't a git repository.");
 const project = top.stdout.trim();
 const commit = run("git", ["rev-parse", "--verify", "--quiet", `${base}^{commit}`]).stdout.trim();
 if (!commit) stop(`${base} isn't a commit here.`);
+// The project's own, or the copy next to this script when it comes from a plugin.
+const reviewer = [
+  path.join(project, ".claude/agents/reviewer.md"),
+  path.join(import.meta.dirname, "../references/reviewer.md"),
+].find((f) => fs.existsSync(f));
+if (!reviewer) stop("The reviewer's instructions (.claude/agents/reviewer.md) are missing.");
 const instructions = fs
-  .readFileSync(path.join(project, ".claude/agents/reviewer.md"), "utf8")
+  .readFileSync(reviewer, "utf8")
   .replace(/^---\n[\s\S]*?\n---\n/, "")
   .trim();
 const brief = fs.readFileSync(0, "utf8").trim();
