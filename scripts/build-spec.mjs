@@ -24,12 +24,12 @@ let state; // the run, from the moment its branch exists
 const say = (text) => console.log(`${new Date().toTimeString().slice(0, 5)}  ${text}`);
 /**
  * The end of what an agent or a check printed. Nothing in it may move the cursor or change colours here, and it has to
- * fit on the command line of a repair, where Linux allows 128 kB.
+ * fit on the command line of a repair, where Linux allows 128 kB: there can be five of these, of up to 4 bytes a letter.
  */
 const quote = (text, indent = "    ") => {
   const plain = stripVTControlCharacters(text).replace(/[^\P{Cc}\t\n]/gu, ""); // no control characters but these two
   const lines = plain.trim().split("\n");
-  const end = lines.slice(-40).join(`\n${indent}`).slice(-8000);
+  const end = lines.slice(-40).join(`\n${indent}`).slice(-5000);
   return lines.join(`\n${indent}`) === end ? end : `…${end}`;
 };
 /** The first few of a list, and how many more there are. */
@@ -339,7 +339,12 @@ async function check(m, record, others, reviewed) {
     problems.push(`The session says it isn't done: ${quote(record.report.summary)}`);
   if (spawnSync("git", ["merge-base", "--is-ancestor", m.from, m.to], { cwd: project }).status !== 0)
     problems.push("The session rewrote commits that were there before this milestone.");
-  else if (m.from === m.to) problems.push("The session made no commits.");
+  else if (m.from === m.to) {
+    const elsewhere = [...branches().keys()].filter((name) => !others.has(name));
+    problems.push(
+      `The session made no commits here.${elsewhere.length ? ` New branches: ${some(elsewhere)}.` : ""}`,
+    );
+  }
   const moved = movedBranches(others);
   if (moved) problems.push(moved);
   if (!reviewed) problems.push("No reviewer finished in this session.");
@@ -403,9 +408,39 @@ const TESTS =
 const SETTINGS =
   /(^|\/)([^/]+\.config\.[cm]?[jt]s|[jt]sconfig[^/]*\.json|\.(?!git|docker)[\w-]+(rc|ignore)(\.\w+)?|(biome|turbo|nx)\.jsonc?|(pytest|tox|mypy)\.ini|setup\.cfg|(pyproject|ruff)\.toml|(vitest|jest)\.(setup|workspace)\.\w+|conftest\.py|[Mm]akefile|justfile)$/;
 
+/** package.json files in these are data for tests. */
+const FIXTURES = /(^|\/)(__fixtures__|fixtures?|testdata)\//;
+const RUNNER = /^(node|bun|deno|tsx|ts-node|(ba|z|da)?sh|python[\d.]*|ruby|php|perl)$/;
+/** The commands in a line of shell, each as a list of words. What's quoted and has spaces is taken for one more line. */
+function* commandLines(text) {
+  let words = [];
+  for (const [token, double, single] of text.matchAll(/"([^"]*)"|'([^']*)'|[;&|()\n]+|[^\s;&|()"']+/g)) {
+    const quoted = double ?? single;
+    if (quoted !== undefined && /\s/.test(quoted))
+      yield* commandLines(quoted); // sh -c "…", concurrently "…" "…"
+    else if (quoted === undefined && /^[;&|()\n]/.test(token)) {
+      yield words;
+      words = [];
+    } else words.push(quoted ?? token);
+  }
+  yield words;
+}
+/** The files that a command executes. Not the ones it only reads: those are the app's own, and a milestone's work. */
+function* executed(words) {
+  const own = words.findIndex((word) => !/^\w+=/.test(word)); // after FOO=bar
+  if (words[own]?.includes("/")) yield words[own];
+  const runner = words.findIndex((word) => RUNNER.test(word));
+  if (runner < 0) return;
+  for (let i = runner + 1; i < words.length; i++) {
+    if (words[i].startsWith("-") || /^(run|task)$/.test(words[i])) continue;
+    yield words[i];
+    if (!words[i - 1].startsWith("-")) return; // the script itself; what follows is for that
+  }
+}
+
 /**
  * What changed in what the checks run, as far as that's written down: the scripts in package.json that a command names,
- * what those name in turn, and files that aren't tests or settings.
+ * what those name in turn, and the files they execute.
  */
 function checksChanged(from, changed) {
   const scripts = (text) => {
@@ -416,27 +451,35 @@ function checksChanged(from, changed) {
     }
   };
   const packages = files("ls-tree", "-r", "--name-only", from)
-    .filter((f) => path.posix.basename(f) === "package.json" && !TESTS.test(f))
+    .filter((f) => path.posix.basename(f) === "package.json" && !FIXTURES.test(f))
     .map((f) => ({ f, was: scripts(fileAt(from, f)), is: scripts(fileNow(f)) }));
+  const isTest = (f) => TESTS.test(f) && titles(fileAt(from, f)).length > 0;
   const found = [];
   const followed = new Set();
-  // It grows while we follow it.
-  const texts = CHECKS.flatMap((c) => (commands[c] ? { folder: ".", text: commands[c] } : []));
-  for (const { folder, text } of texts)
-    for (const word of text.split(/[\s"'`;&|()=]+/)) {
-      const f = path.posix.join(folder, word);
-      if (changed.includes(f) && !SETTINGS.test(f) && !titles(fileAt(from, f)).length) found.push(f);
-      const named = (script) =>
-        script === word || (/.\*$/.test(word) && script.startsWith(word.slice(0, -1))); // run-s "lint:*"
-      for (const { f, was, is } of packages)
-        for (const name of Object.keys(was).filter(named)) {
-          if (followed.has(`${f} ${name}`)) continue;
-          followed.add(`${f} ${name}`);
-          for (const script of [`pre${name}`, name, `post${name}`]) {
-            if (was[script] !== is[script]) found.push(`"${script}" in ${f}`);
-            if (was[script]) texts.push({ folder: path.posix.dirname(f), text: was[script] });
-          }
+  function follow(word) {
+    const named = (script) => script === word || (/.\*$/.test(word) && script.startsWith(word.slice(0, -1))); // run-s "lint:*"
+    for (const { f, was, is } of packages)
+      for (const name of Object.keys(was).filter(named)) {
+        if (followed.has(`${f} ${name}`)) continue;
+        followed.add(`${f} ${name}`);
+        for (const script of [`pre${name}`, name, `post${name}`]) {
+          if (was[script] !== is[script]) found.push(`"${script}" in ${f}`);
+          if (was[script]) lines.push({ folder: path.posix.dirname(f), text: was[script] });
         }
+      }
+  }
+  // It grows while we follow it.
+  const lines = CHECKS.flatMap((c) => (commands[c] ? { folder: ".", text: commands[c] } : []));
+  for (let { folder, text } of lines)
+    for (const words of commandLines(text)) {
+      for (const word of executed(words)) {
+        const f = path.posix.join(folder, word);
+        // Node finds a file without its extension too.
+        const file = [f, ...["js", "cjs", "mjs", "ts"].map((ext) => `${f}.${ext}`), `${f}/index.js`];
+        found.push(...file.filter((name) => changed.includes(name) && !isTest(name)));
+      }
+      for (const word of words) follow(word.replace(/^(npm|pnpm|yarn|bun|node):/, "")); // concurrently npm:lint
+      if (words[0] === "cd" && words[1]) folder = path.posix.join(folder, words[1]);
     }
   return found;
 }
@@ -450,8 +493,19 @@ const titles = (text) =>
 const uncommented = (text) => text.replace(/^[ \t]*(\/\*[\s\S]*?\*\/|(\/\/|#(?!\[)).*$)/gm, "");
 
 // --- warnings: these don't keep a milestone from being done, but someone should look ---
-const SKIPS =
-  /(?<!\w)(?:(?:test|it|describe|suite|context)(?:\.\w+)*\.(?:skip|todo|only|fixme|skipIf|runIf|fails?)\b|(?:xit|xtest|xdescribe|fit|fdescribe)\s*\(|t\.(?:skip|todo|Skip\w*)\()|\b(?:skip|todo|only)\s*:\s*(?:true|!|["'`]|process\b)|@(?:\w+\.)*(?:skip\w*|xfail|Disabled|Ignore)\b|\b(?:pytest\.skip|self\.skipTest)\(|#\[ignore/;
+const SKIPS = new RegExp(
+  [
+    /(?<!\w)(?:test|it|describe|suite|context)(?:\.\w+)*\.(?:skip|todo|only|fixme|skipIf|runIf|fails?)\b/,
+    /(?<![\w.])(?:xit|xtest|xdescribe|fit|fdescribe)\s*\(/,
+    /(?<!\w)t\.(?:skip|todo|Skip\w*)\(/,
+    // As an option: right after the name, or on a line of its own.
+    /\b(?:test|it|describe)\s*\(\s*(["'`]).*?\1\s*,\s*\{[^}]*\b(?:skip|todo|only)\s*:\s*(?!false)/,
+    /^\s*(?:skip|only)\s*:\s*(?:true|!|process\b)/,
+    /@(?:\w+\.)*(?:skip\w*|xfail|Disabled|Ignore)\b|\b(?:pytest\.skip|self\.skipTest)\(|#\[ignore/, // Python, Java, Rust
+  ]
+    .map((r) => r.source)
+    .join("|"),
+);
 /** What's in `list` more often than in `other`. */
 function without(other, list, key = (x) => x) {
   const left = [...other];
@@ -483,10 +537,13 @@ function warnings({ from, to }) {
   const gone = files("diff", "--name-only", "--find-renames", "--diff-filter=D", from, to).filter(
     (f) => TESTS.test(f) && !titles(fileAt(from, f)).length,
   );
+  const helpers = files("diff", "--name-only", "--no-renames", "--diff-filter=M", from, to).filter(
+    (f) => TESTS.test(f) && !titles(fileAt(from, f)).length,
+  );
   const settings = [
-    ...changed.filter((f) => SETTINGS.test(f)),
+    ...changed.filter((f) => SETTINGS.test(f) || helpers.includes(f)),
     ...changed
-      .filter((f) => path.posix.basename(f) === "package.json" && !TESTS.test(f))
+      .filter((f) => path.posix.basename(f) === "package.json" && !FIXTURES.test(f))
       .flatMap((f) => otherKeys(fileAt(from, f), fileAt(to, f)).map((key) => `"${key}" in ${f}`)),
   ];
   return [
@@ -499,8 +556,10 @@ function warnings({ from, to }) {
       "Tests that are skipped now, or keep others from running",
       skipped.map((s) => `${s.f}: ${short(s.line)}`),
     ],
-    ["Settings that the checks may use have changed", settings],
-  ].flatMap(([what, list]) => (list.length ? `${what}: ${some(list)}.` : []));
+    ["Settings and helpers that the checks may use have changed", settings],
+  ]
+    .flatMap(([what, list]) => (list.length ? `${what}: ${some(list)}.` : []))
+    .concat(tookIgnored(from, to, "Files that you had ignored are in Git now"));
 }
 /** What changed in a package.json, besides scripts and packages: tools keep their settings there too. */
 function otherKeys(before, after) {
@@ -531,12 +590,16 @@ function stayOnBranch(others) {
  */
 function setAside(m) {
   const head = git("rev-parse", "HEAD");
-  if (head === m.from && !uncommitted()) return "It left no work behind.";
+  if (head === m.from && !uncommitted()) return "It left no work on this branch.";
   const wanted = `${branch}-m${m.number}-failed`;
   let side = wanted;
   for (let i = 2; git("branch", "--list", side); i++) side = `${wanted}-${i}`;
   try {
-    git("add", "--all");
+    // Without what was ignored before, whatever the session's own .gitignore says: that's yours, and may be secret.
+    // Git refuses to hear about what's still ignored.
+    const now = new Set(ignored());
+    const mine = [...known].filter((f) => !covers(now, f)).map((f) => `:(top,exclude,literal)${f}`);
+    gitOutput(["add", "--all", "--pathspec-from-file=-", "--pathspec-file-nul"], [":/", ...mine].join("\0"));
     const tree = git("write-tree");
     // Not with `git commit`: a pre-commit check would refuse work that's known to be broken.
     const kept =
@@ -555,9 +618,12 @@ function setAside(m) {
   } catch (e) {
     return `Its work is on the branch ${side}, but this folder couldn't be cleaned up: ${e.message}`;
   }
+  const still = files("diff", "--name-only");
   return [
     `Its work is on the branch ${side}. ${branch} is back at the last good milestone.`,
+    ...tookIgnored(m.from, side, "That branch has files that you had ignored"),
     left.length ? `Git couldn't keep everything. The rest is in ${leftFolder(m)}: ${some(left)}.` : "",
+    still.length ? `Still changed here: ${some(still)}.` : "", // inside a submodule
     fileNow(LOCAL) === local
       ? ""
       : `Git ignores ${LOCAL}, so it's still changed. Look at it before you go on.`,
@@ -568,31 +634,48 @@ function setAside(m) {
 const leftFolder = (m) => file("left", `m${m.number}`);
 /** Puts everything back as it was before the milestone. Returns the files that Git didn't take, which are moved. */
 function putBack(m, side) {
-  const taken = files("diff", "--name-only", "--no-renames", "--diff-filter=A", m.from, side);
-  git("reset", "--quiet", "--hard", m.from);
-  // A session may have taken your own ignored files into Git (a local database, .env), and then the reset removes them.
-  const yours = split(tryGit(["check-ignore", "--stdin", "-z"], taken.join("\0")).stdout);
-  if (yours.length) {
-    const from = ["--worktree", `--source=${side}`, "--pathspec-from-file=-", "--pathspec-file-nul"];
-    gitOutput(["restore", ...from], yours.map((f) => `:(literal)${f}`).join("\0"));
-  }
-  // What's untracked now is what Git didn't take: files that only the session's own .gitignore ignored, and
-  // repositories inside this one. `git clean` would delete them for good.
-  const left = files("ls-files", "--others", "--exclude-standard");
-  for (const f of left) {
+  const moved = [];
+  const move = (f) => {
     const [here, there] = [project, leftFolder(m)].map((folder) => path.join(folder, f.replace(/\/$/, "")));
     fs.mkdirSync(path.dirname(there), { recursive: true });
-    const moved = spawnSync("mv", [here, there], { encoding: "utf8" }); // also to another disk, and links as they are
-    if (moved.status !== 0) throw new Error(moved.stderr.trim());
-  }
-  return left;
+    const r = spawnSync("mv", [here, there], { encoding: "utf8" }); // also to another disk, and links as they are
+    if (r.status !== 0) throw new Error(r.stderr.trim());
+    moved.push(f);
+  };
+  // A file of yours that the session took into Git would be deleted by the reset. Now Git doesn't know it any more.
+  const yours = wereIgnored(m.from, side);
+  gitOutput(["update-index", "--force-remove", "-z", "--stdin"], yours.map((f) => `${f}\0`).join(""));
+  // The reset would overwrite what the session stopped tracking but left here, or put in the place of a file. Looks at
+  // the name in the folder, since on a Mac old.txt is there when it's called Old.txt now.
+  const isHere = (f) => {
+    const { dir, base } = path.parse(path.join(project, f));
+    return fs.existsSync(dir) && fs.statSync(dir).isDirectory() && fs.readdirSync(dir).includes(base);
+  };
+  files("diff", "--name-only", "--no-renames", "--diff-filter=D", m.from, side).filter(isHere).forEach(move);
+  git("-c", "submodule.recurse=false", "reset", "--quiet", "--hard", m.from);
+  // What's untracked now is what Git didn't take: files that only the session's own .gitignore ignored, and
+  // repositories inside this one. `git clean` would delete them for good.
+  files("ls-files", "--others", "--exclude-standard").forEach(move);
+  return moved;
 }
 
 const uncommitted = (...more) => git("status", "--porcelain", "--untracked-files=normal", ...more);
 const ignored = () =>
-  uncommitted("--ignored")
-    .split("\n")
-    .flatMap((line) => (line.startsWith("!! ") ? [line.slice(3)] : []));
+  files("status", "--porcelain", "--untracked-files=normal", "--ignored").flatMap((line) =>
+    line.startsWith("!! ") ? [line.slice(3)] : [],
+  );
+/** Whether a list from ignored() has this file, or a folder that it's in. */
+const covers = (list, f) =>
+  list.has(f) || f.split("/").some((_, i, parts) => list.has(`${parts.slice(0, i).join("/")}/`));
+/** The files between two commits that Git ignored before this milestone. */
+const wereIgnored = (from, to) =>
+  files("diff", "--name-only", "--no-renames", "--diff-filter=A", from, to).filter((f) => covers(known, f));
+const tookIgnored = (from, to, what) => {
+  const list = wereIgnored(from, to);
+  return list.length
+    ? [`${what}: ${some(list)}. Don't push ${list.length > 1 ? "them if they're" : "it if it's"} private.`]
+    : [];
+};
 function summary() {
   const mark = (m) => ({ done: "✓", waiting: "·" })[m.status] ?? "✗";
   for (const m of state.milestones)
@@ -639,7 +722,11 @@ if (fs.existsSync(file("state.json"))) {
   const at = earlier.milestones.find((m) => m.status !== "done");
   if (earlier.stopped)
     stop(
-      `An earlier run of this spec stopped${at ? ` at milestone ${at.number}` : ""}: ${earlier.stopped}\nIt can't be continued yet. To start over, delete the branch ${branch} and the folder ${folder}.`,
+      `An earlier run of this spec stopped${at ? ` at milestone ${at.number}` : ""}: ${earlier.stopped}\nIt can't be continued yet. To start over, delete the branch ${branch} and the folder ${folder}.${
+        fs.existsSync(file("left"))
+          ? ` First move what you need out of ${file("left")}: Git couldn't keep that.`
+          : ""
+      }`,
     );
   const titles = (milestones) => JSON.stringify(milestones.map((m) => m.title));
   if (titles(earlier.milestones) !== titles(milestones(read(spec))))
@@ -662,6 +749,12 @@ if (questions.length)
   stop(`${spec} still has open questions:\n  ${questions.join("\n  ")}\nSettle them with /interview first.`);
 const list = milestones(read(spec));
 if (uncommitted()) stop(`There are uncommitted changes. Commit or remove them first:\n${uncommitted()}`);
+// Git lists these with a small letter. A reset would overwrite them without a word.
+const overlooked = files("ls-files", "-v").flatMap((line) => (/^[a-z] /.test(line) ? [line.slice(2)] : []));
+if (overlooked.length)
+  stop(
+    `Git was told to overlook changes in ${some(overlooked)}, so a run could overwrite yours. Undo that first, with git update-index --no-assume-unchanged <file>`,
+  );
 const commands = readCommands();
 const allowed = readJson(path.join(project, ".claude/settings.json")).permissions?.allow ?? [];
 const { forbidden, ...usual } = yourSettings();
@@ -725,7 +818,7 @@ for (const m of state.milestones) {
     state.model = record.model ?? state.model;
     stayOnBranch(others);
     m.to = git("rev-parse", "HEAD");
-    const changed = m.to !== before.head || !before.clean;
+    const changed = m.to !== before.head || !before.clean || uncommitted() !== "";
     reviewed = record.reviewed || (reviewed && !changed);
     say(`${at} the session ended, checking its work`);
     const guards = guardsChanged(m);
@@ -746,13 +839,13 @@ for (const m of state.milestones) {
   } while (m.problems.length && m.tries <= repairs);
   const hidden = ignored().filter((f) => !known.has(f));
   m.warnings.push(...hidden.map((f) => `Git ignores ${f}, so a fresh clone won't have it.`), ...warnings(m));
-  hidden.forEach((f) => known.add(f));
   m.status = m.problems.length ? "failed" : "done";
   save();
   if (m.problems.length)
     stop(
       `It isn't done${m.tries > 1 ? ` after ${m.tries - 1} repair${m.tries > 2 ? "s" : ""}` : ""}:\n  - ${m.problems.join("\n  - ")}\n\n${setAside(m)}`,
     );
+  hidden.forEach((f) => known.add(f));
   // Only this script says that a spec is built, since a later start believes it.
   if (m.number < total) setStatus("building", `docs(spec): ${name} isn't built yet`);
   say(`${at} checks passed${m.number < total ? `, starting milestone ${m.number + 1}` : ""}`);

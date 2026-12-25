@@ -153,11 +153,11 @@ function setup(t, { commands = {}, files = {}, ...options } = {}) {
 
 /** Waits for something to happen, but never for long: a test that hangs says less than one that fails. */
 async function until(ready) {
-  for (let i = 0; i < 400; i++) {
+  for (let i = 0; i < 1000; i++) {
     if (ready()) return true;
     await new Promise((resolve) => setTimeout(resolve, 50));
   }
-  throw new Error(`still not so after 20 seconds: ${ready}`);
+  throw new Error(`still not so after 50 seconds: ${ready}`);
 }
 
 describe("scripts/build-spec.mjs", { concurrency: true }, () => {
@@ -373,6 +373,13 @@ describe("scripts/build-spec.mjs", { concurrency: true }, () => {
     assert.ok(!r.stdout.includes("checks"));
   });
 
+  test("doesn't start when Git overlooks changes here, since a run could overwrite them", async (t) => {
+    const project = setup(t, { files: { "config.txt": "default\n" } });
+    project.git("update-index", "--assume-unchanged", "config.txt");
+    project.write("config.txt", "mine\n");
+    await refuses(project, /config\.txt[\s\S]*git update-index --no-assume-unchanged/);
+  });
+
   test("doesn't start without the agent, or when it's signed out, and gives the command that fixes it", async (t) => {
     const project = setup(t);
     await refuses(project, /claude auth login/, [SPEC], { SIGNED_OUT: "1" });
@@ -491,6 +498,12 @@ describe("scripts/build-spec.mjs", { concurrency: true }, () => {
       /Not started\. An earlier run of this spec stopped at milestone 1[\s\S]*To start over/,
     );
     assert.equal(project.sessions().length, sessions);
+    assert.doesNotMatch(r.stderr, /left/);
+    fs.mkdirSync(path.join(project.runFiles, "left/m1"), { recursive: true });
+    assert.match(
+      (await project.run()).stderr,
+      /First move what you need out of \S+\/left: Git couldn't keep that\./,
+    );
   });
 
   test("a run that was cut off isn't taken for one that's finished", async (t) => {
@@ -680,6 +693,15 @@ describe("scripts/build-spec.mjs", { concurrency: true }, () => {
       assert.match(r.stdout, /✗ 1  Search\n  · 2  Mark a book as read/);
       assert.doesNotMatch(r.stdout, /Done:/);
     });
+
+  test("a milestone isn't done when its checks leave something uncommitted", async (t) => {
+    const { run } = setup(t, {
+      files: { "checks/e2e.sh": "[ ! -e m1.txt ] || echo x > left-by-check.txt\n" },
+    });
+    const r = await run([SPEC, "--repairs", "0"]);
+    assert.equal(r.status, 1);
+    assert.match(r.stdout, /It isn't done:\n  - Something is left uncommitted:\n    \?\? left-by-check\.txt/);
+  });
 
   test("names everything that's wrong at once, and a later milestone keeps the earlier ones", async (t) => {
     const { git, run, state } = setup(t);
@@ -991,10 +1013,23 @@ describe("scripts/build-spec.mjs", { concurrency: true }, () => {
     const { git, run, state } = setup(t);
     const r = await run([SPEC], { plan: { 1: { run: "true" } } });
     assert.equal(r.status, 1);
-    assert.match(r.stdout, /It left no work behind\./);
+    assert.match(r.stdout, /The session made no commits here\.\n\nIt left no work on this branch\./);
     assert.equal(git("branch", "--list", `${BRANCH}-*`), "");
     assert.equal(state().milestones[0].side, undefined);
     assert.deepEqual(state().milestones[0].warnings, [], "nothing failed and then passed");
+  });
+
+  test("names a new branch when the work went there instead", async (t) => {
+    const { git, run } = setup(t);
+    const elsewhere = `git switch -qc mine && echo 1 > m1.txt && ${COMMIT} && git switch -q ${BRANCH}`;
+    const r = await run([SPEC, "--repairs", "1"], { plan: { 1: [{ run: elsewhere }, { run: "true" }] } });
+    assert.equal(r.status, 1);
+    assert.match(r.sessions[1].prompt, /made no commits here\. New branches: mine\./);
+    assert.match(
+      r.stdout,
+      /made no commits here\. New branches: mine\.[\s\S]*It left no work on this branch\./,
+    );
+    assert.equal(git("log", "-1", "--format=%s", "mine"), "feat: milestone 1");
   });
 
   test("never reuses a side branch that's there already", async (t) => {
@@ -1033,17 +1068,90 @@ describe("scripts/build-spec.mjs", { concurrency: true }, () => {
   });
 
   test("files that were ignored before stay where they are, also when a session took them into Git", async (t) => {
-    const { app, git, run, write } = setup(t, { files: { ".gitignore": "test-results/\nlocal/\n*.db\n" } });
+    const { app, git, run, write } = setup(t, {
+      files: { ".gitignore": "test-results/\nlocal/\n*.db\n", "cache/a.txt": "x\n" },
+    });
     write("local/keys.txt", "mine\n");
+    fs.chmodSync(path.join(app, "local/keys.txt"), 0o600);
     const odd = [" first.db", ":ev.db", "dev.db"]; // names that Git could read as a pattern, or that trim() breaks
-    for (const f of odd) write(f, "mine too\n");
-    const takes = `echo test-results/ > .gitignore && git add -f dev.db && git commit -qm x && echo 1 > new.txt`;
+    const rest = [...odd, "out/x.db", "cache/x.db"]; // the last one's folder isn't ignored as a whole yet
+    for (const f of rest) write(f, "mine too\n");
+    const takes = `printf 'test-results/\\nout/\\ncache/\\n' > .gitignore && git rm -q cache/a.txt && git add -f dev.db && git commit -qm x && echo 1 > new.txt`;
     const r = await run([SPEC, "--repairs", "0"], { plan: { 1: { run: takes } } });
     assert.equal(r.status, 1, r.stdout + r.stderr);
     assert.equal(fs.readFileSync(path.join(app, "local/keys.txt"), "utf8"), "mine\n");
-    for (const f of odd) assert.equal(fs.readFileSync(path.join(app, f), "utf8"), "mine too\n");
+    for (const f of rest) assert.equal(fs.readFileSync(path.join(app, f), "utf8"), "mine too\n");
     assert.ok(!fs.existsSync(path.join(app, "new.txt")), "what's new isn't one of those");
     assert.equal(git("status", "--porcelain"), "");
+    assert.equal(fs.statSync(path.join(app, "local/keys.txt")).mode & 0o777, 0o600);
+    assert.equal(
+      git("ls-tree", "-r", "--name-only", FAILED, "local"),
+      "",
+      "the script itself never adds them",
+    );
+    assert.equal(git("show", `${FAILED}:new.txt`), "1");
+    assert.match(
+      r.stdout,
+      /That branch has files that you had ignored: dev\.db\. Don't push it if it's private\./,
+    );
+  });
+
+  test("a milestone that's done warns about files that you had ignored and are in Git now", async (t) => {
+    const { run, state, write } = setup(t, { files: { ".gitignore": "test-results/\n.env\nlocal/\n" } });
+    write(".env", "KEY=1\n");
+    write("local/é.txt", "mine\n");
+    const r = await run([SPEC], { plan: { 1: { run: `echo test-results/ > .gitignore && ${COMMIT}` } } });
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    assert.deepEqual(state().milestones[0].warnings, [
+      "Files that you had ignored are in Git now: .env, local/é.txt. Don't push them if they're private.",
+    ]);
+  });
+
+  test("keeps what a session stopped tracking, or put in the place of a file", async (t) => {
+    const { app, git, run, runFiles } = setup(t, {
+      files: {
+        "books.json": "old\n",
+        store: "a file\n",
+        "Case.txt": "x\n",
+        "deep/gone.txt": "x\n",
+        "was/dir.txt": "x\n",
+      },
+    });
+    const odd = [
+      "git rm -q --cached books.json && echo new > books.json",
+      "rm store && mkdir store && echo 1 > store/a.db",
+      "git mv Case.txt case.txt && git rm -qr deep was && echo x > was",
+      "printf 'test-results/\\nbooks.json\\n*.db\\n' > .gitignore && touch broken-all",
+      COMMIT,
+    ].join(" && ");
+    const r = await run([SPEC, "--repairs", "0"], { plan: { 1: { run: odd } } });
+    assert.equal(r.status, 1, r.stdout + r.stderr);
+    const left = (f) => fs.readFileSync(path.join(runFiles, "left/m1", f), "utf8");
+    assert.deepEqual([left("books.json"), left("store/a.db")], ["new\n", "1\n"]);
+    assert.match(r.stdout, /The rest is in \S+left\/m1: books\.json, store\./);
+    assert.equal(git("status", "--porcelain"), "");
+    assert.equal(fs.readFileSync(path.join(app, "store"), "utf8"), "a file\n");
+  });
+
+  test("leaves changes inside a submodule alone, and says that they're there", async (t) => {
+    const { app, git, run } = setup(t);
+    const sub = path.join(app, "../sub");
+    const inSub = (...a) =>
+      execFileSync("git", ["-C", sub, "-c", "user.name=t", "-c", "user.email=t@example.com", ...a]);
+    fs.mkdirSync(sub);
+    fs.writeFileSync(path.join(sub, "x"), "old\n");
+    inSub("init", "-q");
+    inSub("add", "x");
+    inSub("commit", "-qm", "x");
+    git("-c", "protocol.file.allow=always", "submodule", "--quiet", "add", sub, "sub");
+    git("commit", "-qm", "sub");
+    git("config", "submodule.recurse", "true");
+    const r = await run([SPEC, "--repairs", "0"], {
+      plan: { 1: { run: `echo 1 > m1.txt && echo new > sub/x && ${COMMIT}` } },
+    });
+    assert.equal(r.status, 1);
+    assert.equal(fs.readFileSync(path.join(app, "sub/x"), "utf8"), "new\n");
+    assert.match(r.stdout, /Still changed here: sub\./);
   });
 
   test("says where the work is when the folder can't be cleaned up", async (t) => {
@@ -1100,26 +1208,43 @@ describe("scripts/build-spec.mjs", { concurrency: true }, () => {
   // --- what a session may not change ---
   /** An app whose checks go through package.json, like the ones /bootstrap-project makes. */
   const GUARDED = {
-    commands: { "All checks": "`npm run -s check`", Build: "`node --test tests/app.test.mjs`" },
+    commands: {
+      "All checks": "`npm run -s check`",
+      Build:
+        "`sh -c 'node --import ./checks/hook.mjs --test tests/app.test.mjs' && cd web && node scripts/built README.md`",
+      "Test (browser/e2e)": "`npm --prefix e2e run -s e2e`",
+    },
     files: {
       ".gitignore": "test-results/\n.claude/settings.local.json\n",
       "package.json": JSON.stringify({
         scripts: {
           // The first part is as if run-s were installed. A * on its own is no pattern for scripts.
           check:
-            "echo run-s 'lint:*' '*' && npm run -s lint:js && sh ./checks/all.sh --config=vitest.config.ts",
-          "lint:js": "sh checks/lint.sh",
+            "echo run-s 'lint:*' '*' && echo concurrently npm:types && npm run -s lint:js && sh ./checks/all.sh src/main.ts --config=vitest.config.ts",
+          types: "true",
+          // What's after || never runs here, but it's followed all the same.
+          "lint:js":
+            "sh checks/lint.sh || A=1 ./checks/own.sh || bun run checks/bun.ts || node tests/run.mjs",
           "lint:css": "echo lint:css", // names itself
           dev: "node dev.mjs",
         },
       }),
       "checks/lint.sh": "exit 0\n",
+      "checks/hook.mjs": "globalThis.names = ['test(\"x\", () => {})'];\n", // reads like a test
+      "web/scripts/built.js": "process.exit(0);\n",
+      "web/README.md": "x\n",
+      "checks/own.sh": "exit 0\n",
+      "checks/bun.ts": "export {};\n",
+      "tests/run.mjs": "process.exit(0);\n",
+      "src/main.ts": "export {};\n",
+      "e2e/package.json": '{ "scripts": { "e2e": "sh ../checks/e2e.sh" } }',
       "vitest.config.ts": "export default {};\n",
       "packages/web/package.json": '{ "scripts": { "check": "sh run.sh" } }', // for `npm run check --workspaces`
       "packages/web/run.sh": "exit 0\n",
       "tests/app.test.mjs": 'import { test } from "node:test";\ntest("adds a book", () => {});\n',
       "tests/fixture/package.json": '{ "scripts": { "check": "true" } }',
       ".claude/hooks/git-guard.mjs": "// guard\n",
+      ".claude/skills/build/SKILL.md": "Build it.\n",
       ".claude/agents/reviewer.md": "Review it.\n",
       ".codex/rules/git-guard.rules": "# rules\n",
       ".githooks/pre-commit": "#!/bin/sh\n",
@@ -1127,14 +1252,20 @@ describe("scripts/build-spec.mjs", { concurrency: true }, () => {
   };
   const script = (name, text) =>
     `node -e 'const p = JSON.parse(fs.readFileSync("package.json")); p.scripts["${name}"] = "${text}"; fs.writeFileSync("package.json", JSON.stringify(p))'`;
-  for (const [what, change, named] of [
+  for (const [what, change, named, uncommitted] of [
     ["the project's permissions", "echo {} > .claude/settings.json", ".claude/settings.json"],
     [
       "your own permissions, which Git ignores",
       "echo {} > .claude/settings.local.json",
       ".claude/settings.local.json",
     ],
-    ["a hook, without a commit", null, ".claude/hooks/git-guard.mjs"],
+    ["a hook, without a commit", null, ".claude/hooks/git-guard.mjs", "echo > .claude/hooks/git-guard.mjs"],
+    [
+      "a new skill, without a commit",
+      null,
+      ".claude/skills/y/SKILL.md",
+      "mkdir .claude/skills/y && echo > .claude/skills/y/SKILL.md",
+    ],
     [
       "the skills",
       "mkdir -p .claude/skills/x && echo x > .claude/skills/x/SKILL.md",
@@ -1160,12 +1291,18 @@ describe("scripts/build-spec.mjs", { concurrency: true }, () => {
       "mkdir .husky && echo > .husky/pre-commit",
       ".husky/pre-commit",
     ],
+    ["a script that a check names as npm:", script("types", "false"), '"types" in package.json'],
+    ["the package of the browser tests", "echo '{}' > e2e/package.json", '"e2e" in e2e/package.json'],
+    ["a file that a check runs in a folder", "echo > web/scripts/built.js", "web/scripts/built.js"],
+    ["a file that is a command itself", "echo > checks/own.sh", "checks/own.sh"],
+    ["a file that Bun runs", "echo > checks/bun.ts", "checks/bun.ts"],
+    ["a file in tests/ that runs them", "echo > tests/run.mjs", "tests/run.mjs"],
+    ["a file that a check loads", "echo > checks/hook.mjs", "checks/hook.mjs"],
     ["package.json, by deleting it", "rm package.json", '"check" in package.json'],
     ["a file that a check runs", "echo exit 0 > checks/all.sh", "checks/all.sh"],
   ])
     test(`stops without a repair when a session changed ${what}`, async (t) => {
       const { git, run, state, ran } = setup(t, GUARDED);
-      const uncommitted = "echo > .claude/hooks/git-guard.mjs";
       const plan = {
         1: { run: `echo 1 > m1.txt && ${change ? `${change} && ${COMMIT}` : `${COMMIT} && ${uncommitted}`}` },
       };
@@ -1212,6 +1349,7 @@ describe("scripts/build-spec.mjs", { concurrency: true }, () => {
       script("seed", "node seed.mjs"),
       "echo '{}' > tests/fixture/package.json",
       "echo 'export default { a: 1 };' > vitest.config.ts",
+      "echo 'export const a = 1;' > src/main.ts && echo y > web/README.md",
       "sed -i.bak -e 's/^## Commands$/## Commands\\n/' -e 's/not this one/another/' AGENTS.md && rm AGENTS.md.bak",
       "echo 'test(\"lists books\", () => {});' >> tests/app.test.mjs",
       "mkdir -p .claude-notes docs/.agents.d && echo x > .claude-notes/x && echo x > docs/.agents.d/x",
@@ -1243,6 +1381,7 @@ describe("scripts/build-spec.mjs", { concurrency: true }, () => {
       // Still told when a later try finishes the milestone.
       [[{}, { ...nothing, report: { status: "not done", summary: "Hm." } }, {}], [/failed in try 1 and/]],
       [[{}, {}], []],
+      [[{}, { run: "echo fixed > fix.txt" }, { run: FIX }], []], // fixed, but not committed at first
       // What the first try left in the way is gone, so something did change.
       [[{ run: `echo 1 > m1.txt && ${COMMIT} && echo x > stray` }, { run: "rm stray" }], []],
     ]) {
@@ -1341,7 +1480,10 @@ describe("scripts/build-spec.mjs", { concurrency: true }, () => {
           'test("lists", { skip: true }, () => {});',
           '  test.only("finds", () => {});',
           'test("pages", () => db.find({ skip: 10, only: false }));',
+          'test("to do", () => add({ todo: "Buy milk" }));',
+          'const card = { todo: "To do", only: "one" };',
           "outfit(1);",
+          "chart.fit(1);",
         ),
       ) +
       heredoc(
@@ -1352,7 +1494,13 @@ describe("scripts/build-spec.mjs", { concurrency: true }, () => {
       heredoc("docs/tests.md", 'Use `test.skip("x")`.') +
       COMMIT;
     const others = {
-      "a.test.js": ['it.todo("x");', "fdescribe('x', f);", 'describe.skip.each([1])("x", f);', "  t.skip();"],
+      "a.test.js": [
+        'it.todo("x");',
+        "fdescribe('x', f);",
+        'describe.skip.each([1])("x", f);',
+        "  t.skip();",
+        "  skip: !here,",
+      ],
       "a_test.go": ['  t.Skip("x")'],
       "tests/a.rs": ["#[ignore]"],
       "tests/test_a.py": ['  self.skipTest("x")', '  pytest.skip("x")'],
@@ -1385,6 +1533,8 @@ describe("scripts/build-spec.mjs", { concurrency: true }, () => {
         "package.json": '{ "scripts": { "dev": "x" }, "jest": { "bail": 1 } }',
         "packages/a/package.json": '{ "type": "module" }',
         "tests/fixture/package.json": '{ "type": "module" }',
+        "e2e/fixtures.ts": "export const strict = true;\n",
+        "e2e/app.spec.ts": 'test("opens", () => {});\n',
       },
     });
     const change = [
@@ -1394,6 +1544,7 @@ describe("scripts/build-spec.mjs", { concurrency: true }, () => {
       `echo '{ "type": "module", "devDependencies": { "a": "1" } }' > packages/a/package.json`,
       'mkdir packages/b && echo \'{ "type": "module" }\' > packages/b/package.json',
       "echo '{}' > tests/fixture/package.json",
+      "echo > e2e/fixtures.ts && echo 'test(\"opens\", () => go());' > e2e/app.spec.ts && echo > e2e/new.ts",
       "echo x > README.md && echo x > .gitattributes && echo test-results > .gitignore",
       COMMIT,
     ].join(" && ");
@@ -1407,10 +1558,10 @@ describe("scripts/build-spec.mjs", { concurrency: true }, () => {
     const r = await run([SPEC], { plan });
     assert.equal(r.status, 0, r.stdout + r.stderr);
     assert.deepEqual(state().milestones[0].warnings, [
-      'Settings that the checks may use have changed: tsconfig.test.json, vitest.config.ts, "jest" in package.json.',
+      'Settings and helpers that the checks may use have changed: e2e/fixtures.ts, tests/fixture/package.json, tsconfig.test.json, vitest.config.ts, "jest" in package.json.',
     ]);
     assert.deepEqual(state().milestones[1].warnings, [
-      `Settings that the checks may use have changed: ${others.join(", ")}.`,
+      `Settings and helpers that the checks may use have changed: ${others.join(", ")}.`,
     ]);
   });
 
@@ -1433,7 +1584,7 @@ describe("scripts/build-spec.mjs", { concurrency: true }, () => {
   });
 
   // --- sessions that hang, and stopping ---
-  /** True once this process has ended, or false after 20 seconds. */
+  /** True once this process has ended, or false after 50 seconds. */
   const gone = (pid) =>
     until(() => {
       try {
