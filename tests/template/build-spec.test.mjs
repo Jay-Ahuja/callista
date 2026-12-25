@@ -1,0 +1,629 @@
+// Tests for scripts/build-spec.mjs, with a stand-in for the agent. Run: node --test tests/template/*.test.mjs
+import { describe, test } from "node:test";
+import assert from "node:assert/strict";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+
+const SCRIPT = path.resolve(import.meta.dirname, "../../scripts/build-spec.mjs");
+const SPEC = "docs/specs/01-reading-list.md";
+const BRANCH = "build-spec/01-reading-list";
+
+// Does what the test tells it to, per milestone (PLAN). Its events have the shapes of a real session, seen in claude
+// 2.1.354 on 2026-12-25: the report is `structured_output` in the last event; a subagent is a `task_started` and a
+// `task_notification`; `auth status` exits 1 when you're signed out; and after its last event the process keeps
+// running for as long as a command it started in the background does.
+const STAND_IN = `#!/usr/bin/env node
+const fs = require("fs");
+const { execSync, spawn } = require("child_process");
+const args = process.argv.slice(2);
+if (args[0] === "--version") { console.log("2.1.354 (Claude Code)"); process.exit(0); }
+if (args[0] === "auth") { console.log(JSON.stringify({ loggedIn: !process.env.SIGNED_OUT })); process.exit(process.env.SIGNED_OUT ? 1 : 0); }
+const prompt = args[args.indexOf("-p") + 1];
+const n = prompt.match(/milestone (\\d+)/)[1];
+const plan = {
+  run: \`echo \${n} > m\${n}.txt && git add -A && git commit -qm "feat: milestone \${n}"\`,
+  report: { status: "done", summary: "Built it." },
+  reviewer: { subagent_type: "reviewer", status: "completed" },
+  ...JSON.parse(process.env.PLAN ?? "{}")[n],
+};
+const seen = (more) => fs.appendFileSync(process.env.SEEN, JSON.stringify({ n, pid: process.pid, args, prompt, cwd: process.cwd(), env: Object.keys(process.env), ...more }) + "\\n");
+const emit = (e) => console.log(JSON.stringify(e));
+emit({ type: "system", subtype: "init", model: "claude-sonnet-5-6" });
+execSync(plan.run, { stdio: "ignore" });
+if (plan.reviewer) {
+  emit({ type: "system", subtype: "task_started", task_id: "a1", subagent_type: plan.reviewer.subagent_type });
+  emit({ type: "system", subtype: "task_notification", task_id: "a1", status: plan.reviewer.status });
+}
+if (plan.stderr) console.error(plan.stderr);
+// Each command gets a process group of its own, like in the real one.
+const server = plan.background ? spawn("sleep", ["60"], { detached: true, stdio: "ignore" }).pid : null;
+seen({ server });
+if (plan.hangs) setTimeout(() => {}, 60000);
+else if (plan.report) emit({ type: "result", subtype: "success", is_error: false, structured_output: plan.report, result: JSON.stringify(plan.report), permission_denials: [] });
+else process.exitCode = 1;
+`;
+
+const COMMANDS = {
+  Install: "`npm ci`",
+  "Dev server": "`npm run dev` (URL: http://localhost:3000)",
+  "Test (unit)": "`npm test` (one file: `npm test -- x`)",
+  "Test (browser/e2e)": "`sh checks/e2e.sh` (starts its own server)",
+  Lint: "none",
+  Build: "`sh checks/build.sh`",
+  "All checks": "`sh checks/all.sh`",
+};
+const agentsMd = (commands) =>
+  `# Project instructions\n\n## Commands\n\n${Object.entries(commands)
+    .map(([k, v]) => `- ${k}: ${v}`)
+    .join("\n")}\n\n"Run checks" means all of them.\n\n## Workflow\n\n- Build: \`not this one\`\n`;
+const spec = ({ status = "approved", rows, questions = "None." } = {}) => `# 01 — Reading list
+
+Status: ${status} · Created: 2026-12-25 · Spec owner: Jo
+
+## Milestones
+
+Tracer bullets.
+
+| #   | Step                              | Satisfies | Tests | Depends on |
+| --- | --------------------------------- | --------- | ----- | ---------- |
+${rows ?? "| 1   | **Search.** Finds a \\| b          | AC1       | unit  | —          |\n| 2 ‖ | Mark a book as read               | AC2       | unit  | 1          |"}
+
+## Risks and assumptions
+
+None.
+
+## Open questions
+
+${questions}
+`;
+
+function setup(t, { commands = {}, files = {}, ...options } = {}) {
+  const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "build-spec-")));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const app = path.join(dir, "app");
+  const git = (...a) => execFileSync("git", a, { cwd: app, encoding: "utf8", stdio: "pipe" }).trim();
+  const write = (f, text) => {
+    fs.mkdirSync(path.dirname(path.join(app, f)), { recursive: true });
+    fs.writeFileSync(path.join(app, f), text);
+  };
+  const all = {
+    "AGENTS.md": agentsMd({ ...COMMANDS, ...commands }),
+    ".claude/settings.json": JSON.stringify({
+      permissions: { allow: ["Bash(npm test:*)", "Skill(build *)"] },
+    }),
+    [SPEC]: spec(options),
+    ".gitignore": "test-results/\n",
+    ...files,
+  };
+  // Each check notes that it ran, and fails when a file with its name is there.
+  for (const name of ["all", "build", "e2e"])
+    all[`checks/${name}.sh`] ??=
+      `mkdir -p test-results; echo ${name} >> test-results/ran\nif [ -e broken-${name} ]; then echo "1 problem in ${name}"; exit 1; fi\n`;
+  for (const [f, text] of Object.entries(all)) if (text !== null) write(f, text);
+  git("init", "-q", "-b", "main");
+  git("config", "user.name", "t");
+  git("config", "user.email", "t@example.com");
+  git("add", "-A");
+  git("commit", "-qm", "base");
+  const bin = path.join(dir, "bin");
+  fs.mkdirSync(bin);
+  fs.writeFileSync(path.join(bin, "claude"), STAND_IN, { mode: 0o755 });
+  const env = {
+    ...process.env,
+    PATH: `${bin}:${process.env.PATH}`,
+    HOME: path.join(dir, "home"), // your own settings are never read
+    SEEN: path.join(dir, "seen.jsonl"),
+    BUILD_SPEC_MINUTE_MS: "600", // a minute takes 0.6 seconds here
+  };
+  for (const k of Object.keys(env)) if (/^(CLAUDE|ANTHROPIC|NODE_TEST_CONTEXT$)/.test(k)) delete env[k];
+  const run = (args = [SPEC], { plan = {}, cwd = app, ...more } = {}) => {
+    const child = spawn(process.execPath, [SCRIPT, ...args], {
+      cwd,
+      env: { ...env, PLAN: JSON.stringify(plan), ...more },
+      stdio: ["ignore", "pipe", "pipe"],
+      timeout: 15_000,
+    });
+    const r = { stdout: "", stderr: "" };
+    for (const k of ["stdout", "stderr"]) child[k].setEncoding("utf8").on("data", (text) => (r[k] += text));
+    const ended = new Promise((resolve) =>
+      child.on("close", (status) => resolve({ ...r, status, sessions: sessions() })),
+    );
+    return Object.assign(ended, { child });
+  };
+  const lines = (f) => (fs.existsSync(f) ? fs.readFileSync(f, "utf8").trim().split("\n") : []);
+  const sessions = () => lines(env.SEEN).map((l) => JSON.parse(l));
+  const files_ = path.join(app, ".git/build-spec/01-reading-list");
+  const state = () => JSON.parse(fs.readFileSync(path.join(files_, "state.json"), "utf8"));
+  const ran = () => lines(path.join(app, "test-results/ran"));
+  return { app, bin, env, git, write, run, sessions, state, ran, runFiles: files_ };
+}
+
+describe("scripts/build-spec.mjs", { concurrency: true }, () => {
+  test("builds each milestone in a session of its own, in order, on a new branch", async (t) => {
+    const { app, git, run, state, ran, runFiles } = setup(t);
+    const base = git("rev-parse", "HEAD");
+    const r = await run();
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+
+    assert.deepEqual(
+      r.sessions.map((s) => s.prompt),
+      [`/build ${SPEC} milestone 1`, `/build ${SPEC} milestone 2`],
+    );
+    assert.notEqual(r.sessions[0].pid, r.sessions[1].pid);
+    assert.equal(r.sessions[0].cwd, app);
+
+    assert.equal(git("rev-parse", "main"), base, "the branch it started from hasn't moved");
+    assert.equal(git("symbolic-ref", "--short", "HEAD"), BRANCH);
+    assert.equal(git("status", "--porcelain"), "");
+    assert.deepEqual(git("log", "--reverse", "--format=%s", `${base}..HEAD`).split("\n"), [
+      "docs(spec): start building 01-reading-list",
+      "feat: milestone 1",
+      "feat: milestone 2",
+      "docs(spec): 01-reading-list is built",
+    ]);
+    assert.match(git("show", `HEAD~3:${SPEC}`), /^Status: building · Created: 2026-12-25 · Spec owner: Jo$/m);
+    assert.match(git("show", `HEAD:${SPEC}`), /^Status: done · Created/m);
+    assert.deepEqual(
+      ran(),
+      ["all", "build", "e2e", "all", "build", "e2e", "all", "build", "e2e"],
+      "before the run, and after each milestone",
+    );
+
+    const { milestones, ...s } = state();
+    assert.deepEqual(s, {
+      spec: SPEC,
+      branch: BRANCH,
+      from: base,
+      agent: "claude",
+      model: "claude-sonnet-5-6",
+      stopped: null,
+    });
+    const check = (name, command) => ({ name, command, ok: true });
+    const checks = [
+      check("All checks", "sh checks/all.sh"),
+      check("Build", "sh checks/build.sh"),
+      check("Test (browser/e2e)", "sh checks/e2e.sh"),
+    ];
+    const at = (rev) => git("rev-parse", rev);
+    assert.deepEqual(milestones, [
+      {
+        number: 1,
+        title: "Search",
+        status: "done",
+        tries: 1,
+        from: at("HEAD~3"),
+        to: at("HEAD~2"),
+        checks,
+        problems: [],
+      },
+      {
+        number: 2,
+        title: "Mark a book as read",
+        status: "done",
+        tries: 1,
+        from: at("HEAD~2"),
+        to: at("HEAD~1"),
+        checks,
+        problems: [],
+      },
+    ]);
+    assert.match(fs.readFileSync(path.join(runFiles, "logs/m2-try1.jsonl"), "utf8"), /"structured_output"/);
+
+    assert.match(r.stdout, /^\d\d:\d\d  milestone 1 of 2: building "Search" \(try 1\)$/m);
+    assert.match(r.stdout, /^\d\d:\d\d  milestone 1 of 2: checks passed, starting milestone 2$/m);
+    assert.match(r.stdout, /^Done: all 2 milestones/m);
+    assert.ok(r.stdout.includes(BRANCH));
+  });
+
+  test("a session may edit files and use the project's allow list, and nobody is asked for more", async (t) => {
+    const { run } = setup(t);
+    const [{ args, env }] = (
+      await run([SPEC], {
+        CLAUDECODE: "1",
+        CLAUDE_CODE_SESSION_ID: "x",
+        CLAUDE_CONFIG_DIR: "/nowhere",
+        CLAUDE_CODE_USE_BEDROCK: "1",
+      })
+    ).sessions;
+    const after = (flag, count = 1) => args.slice(args.indexOf(flag) + 1, args.indexOf(flag) + 1 + count);
+    assert.deepEqual(after("--permission-mode"), ["acceptEdits"]);
+    assert.deepEqual(after("--permission-prompts"), ["none"]);
+    assert.deepEqual(after("--allowedTools", 3), ["Bash(npm test:*)", "Skill(build *)", "--setting-sources"]);
+    assert.deepEqual(after("--setting-sources"), ["project"], "your own settings may allow more");
+    assert.ok(args.includes("--strict-mcp-config"));
+    assert.match(after("--append-system-prompt")[0], /nobody can answer/);
+    assert.ok(
+      !env.some((k) => ["CLAUDECODE", "CLAUDE_CODE_SESSION_ID"].includes(k)),
+      "nothing from a session you're in",
+    );
+    for (const k of ["CLAUDE_CONFIG_DIR", "CLAUDE_CODE_USE_BEDROCK"])
+      assert.ok(env.includes(k), `${k} is how you sign in`);
+  });
+
+  // --- start conditions ---
+  const REFUSED = [
+    ["a draft", { status: "interviewing" }, /its status is "interviewing"[\s\S]*\/interview/],
+    [
+      "a spec without a status",
+      { files: { [SPEC]: spec().replace(/^Status.*\n/m, "") } },
+      /no "Status:" line[\s\S]*\/interview/,
+    ],
+    [
+      "open questions",
+      { questions: "<!-- all of them -->\n\n- Which colour?\n- None of the above?" },
+      /open questions[\s\S]*Which colour\?[\s\S]*None of the above\?[\s\S]*\/interview/,
+    ],
+    [
+      "no milestones",
+      { files: { [SPEC]: spec().replace("## Milestones", "## Steps") } },
+      /no table under "## Milestones"/,
+    ],
+    ["an empty table", { rows: "" }, /no milestones in the table/],
+    [
+      "a table with other columns",
+      { files: { [SPEC]: spec().replace("| #   | Step ", "| Step | #   ") } },
+      /01-reading-list\.md:9 [\s\S]*\| Step \| #/,
+    ],
+    [
+      "a row without a number",
+      { rows: "| 1 | Search | | | |\n| | Read | | | |" },
+      /01-reading-list\.md:12 [\s\S]*\| \| Read/,
+    ],
+    [
+      "a number that's missing",
+      { rows: "| 1 | Search | | | |\n| 3 | Read | | | |" },
+      /01-reading-list\.md:12 [\s\S]*\| 3 \| Read/,
+    ],
+    ["a row without a step", { rows: "| 1 | | | | |" }, /01-reading-list\.md:11 /],
+    [
+      "a command that's still TODO",
+      { commands: { Lint: "`TODO`", Build: "`TODO` (later)" } },
+      /Lint, Build[\s\S]*\/bootstrap-project/,
+    ],
+    ["a check that's missing from AGENTS.md", { commands: { Build: "ask Jo" } }, /"- Build: `command`"/],
+    [
+      "checks that already fail",
+      { files: { "broken-build": "x" } },
+      /sh checks\/build\.sh[\s\S]*1 problem in build/,
+    ],
+    [
+      "checks that change files",
+      { files: { "checks/all.sh": "echo x >> generated.txt" } },
+      /The checks change files[\s\S]*generated\.txt/,
+    ],
+    ["settings it can't read", { files: { ".claude/settings.json": "{" } }, /\.claude\/settings\.json/],
+  ];
+  const unchanged = ({ git }, before, r) => {
+    assert.deepEqual([git("for-each-ref"), git("symbolic-ref", "HEAD"), git("rev-parse", "HEAD")], before);
+    assert.deepEqual(r.sessions, [], "no session was started");
+  };
+  const snapshot = ({ git }) => [git("for-each-ref"), git("symbolic-ref", "HEAD"), git("rev-parse", "HEAD")];
+  /** It must say why, and leave everything as it was. */
+  const refuses = async (project, why, args, options) => {
+    const before = snapshot(project);
+    const r = await project.run(args, options);
+    assert.equal(r.status, 1, r.stdout + r.stderr);
+    assert.match(r.stderr, /^Not started\. /);
+    assert.match(r.stderr, why);
+    unchanged(project, before, r);
+    return r;
+  };
+  for (const [what, options, why] of REFUSED)
+    test(`doesn't start with ${what}`, async (t) => {
+      await refuses(setup(t, options), why);
+    });
+
+  test("doesn't start with uncommitted changes, and lists them", async (t) => {
+    const project = setup(t);
+    project.git("config", "status.showUntrackedFiles", "no"); // a setting that hides them
+    project.write("new.txt", "mine\n");
+    project.write("AGENTS.md", `${agentsMd(COMMANDS)}mine\n`);
+    const r = await refuses(project, /uncommitted changes[\s\S]*AGENTS\.md[\s\S]*new\.txt/);
+    assert.deepEqual(project.ran(), [], "and before it runs the checks, which can take long");
+    assert.ok(!r.stdout.includes("checks"));
+  });
+
+  test("doesn't start without the agent, or when it's signed out, and gives the command that fixes it", async (t) => {
+    const project = setup(t);
+    await refuses(project, /claude auth login/, [SPEC], { SIGNED_OUT: "1" });
+    fs.rmSync(path.join(project.bin, "claude"));
+    await refuses(project, /claude isn't installed[\s\S]*https:\/\//, [SPEC], {
+      PATH: `${project.bin}:${path.dirname(process.execPath)}:/usr/bin:/bin`,
+    });
+  });
+
+  test("doesn't start while another run is going in this folder, and takes over when that one is gone", async (t) => {
+    const project = setup(t);
+    const lock = path.join(project.runFiles, "../lock");
+    fs.mkdirSync(path.dirname(lock), { recursive: true });
+    fs.writeFileSync(lock, String(process.pid));
+    await refuses(project, new RegExp(`Another run is going[\\s\\S]*${process.pid}`));
+    assert.equal(fs.readFileSync(lock, "utf8"), String(process.pid), "the other run's lock is still there");
+    fs.writeFileSync(lock, "1"); // it exists, but isn't ours to signal
+    await refuses(project, /Another run is going/);
+    fs.writeFileSync(lock, String(spawnSync("true").pid));
+    assert.equal((await project.run()).status, 0);
+    assert.ok(!fs.existsSync(lock), "its own lock is gone at the end");
+  });
+
+  test("never reuses a branch it doesn't know", async (t) => {
+    const project = setup(t);
+    project.git("branch", BRANCH);
+    await refuses(project, /build-spec\/01-reading-list already exists/);
+  });
+
+  test("says so when the spec is already built", async (t) => {
+    const project = setup(t);
+    assert.equal((await project.run()).status, 0);
+    const before = [project.git("for-each-ref"), project.sessions().length];
+    for (const at of [BRANCH, "main"]) {
+      project.git("switch", "-q", at);
+      const r = await project.run();
+      assert.equal(r.status, 0, r.stderr);
+      assert.match(r.stdout, /already built[\s\S]*build-spec\/01-reading-list/);
+    }
+    const other = setup(t, { status: "done" }); // by hand, or in another clone
+    const r = await other.run();
+    assert.equal(r.status, 0, r.stderr);
+    assert.match(r.stdout, /already built/);
+    assert.deepEqual([project.git("for-each-ref"), project.sessions().length], before);
+    assert.deepEqual(r.sessions, []);
+  });
+
+  test("a run that stopped isn't started again from the beginning", async (t) => {
+    const project = setup(t);
+    assert.equal((await project.run([SPEC], { plan: { 1: { reviewer: null } } })).status, 1);
+    const sessions = project.sessions().length;
+    project.git("switch", "-q", "main");
+    const r = await project.run();
+    assert.equal(r.status, 1);
+    assert.match(
+      r.stderr,
+      /Not started\. An earlier run of this spec stopped at milestone 1[\s\S]*To start over/,
+    );
+    assert.equal(project.sessions().length, sessions);
+  });
+
+  test("explains how it's used when the command is wrong", async (t) => {
+    const project = setup(t);
+    const before = snapshot(project);
+    for (const [args, why] of [
+      [[], /Which spec/],
+      [["docs/specs/02-nothing.md"], /02-nothing\.md isn't a file/],
+      [[SPEC, SPEC], /One spec at a time/],
+      [[SPEC, "--fast"], /--fast/],
+      [["test-results/ignored.md"], /isn't in this project's commits/],
+      [[path.join(project.app, "../elsewhere.md")], /isn't in this project's commits/],
+    ]) {
+      project.write("test-results/ignored.md", spec());
+      fs.writeFileSync(path.join(project.app, "../elsewhere.md"), spec());
+      const r = await project.run(args);
+      assert.equal(r.status, 2, `${args}: ${r.stdout}${r.stderr}`);
+      assert.match(r.stderr, why);
+      assert.match(r.stderr, /Usage: node scripts\/build-spec\.mjs/);
+      unchanged(project, before, r);
+    }
+    const r = await project.run([path.join(project.app, SPEC)], { cwd: os.tmpdir() });
+    assert.equal(r.status, 1);
+    assert.match(r.stderr, /git repository/);
+  });
+
+  test("a check that says none is skipped, and the summary says it doesn't exist here", async (t) => {
+    const { run, ran, state } = setup(t, {
+      commands: { Build: "none", "Test (browser/e2e)": "none, there's no UI" },
+    });
+    const r = await run();
+    assert.equal(r.status, 0, r.stderr);
+    assert.deepEqual(ran(), ["all", "all", "all"]);
+    assert.deepEqual(state().milestones[0].checks[1], { name: "Build", command: null, ok: null });
+    assert.match(r.stdout, /This project has no: Build, Test \(browser\/e2e\)/);
+  });
+
+  test("works from a subfolder, with the spec's path from there", async (t) => {
+    const { app, run } = setup(t);
+    const r = await run(["01-reading-list.md"], { cwd: path.join(app, "docs/specs") });
+    assert.equal(r.status, 0, r.stderr);
+    assert.equal(r.sessions[0].prompt, `/build ${SPEC} milestone 1`);
+    assert.equal(r.sessions[0].cwd, app);
+  });
+
+  // --- when a milestone is done ---
+  const COMMIT = 'git add -A && git commit -qm "feat: milestone 1"';
+  const NOT_DONE = [
+    [
+      "the session says it isn't",
+      { report: { status: "not done", summary: "Which colour?\u001b[2J" } },
+      /says it isn't done: Which colour\?$/,
+    ],
+    [
+      "the session ends without a report",
+      { report: null, stderr: "Credit balance is too low" },
+      /without a report[\s\S]*Credit balance is too low/,
+    ],
+    ["there are no new commits", { run: "true" }, /made no commits/],
+    [
+      "it only rewrote an older commit",
+      { run: "echo 1 > m1.txt && git add -A && git commit -q --amend -m x" },
+      /rewrote commits/,
+    ],
+    [
+      "something is left uncommitted",
+      { run: `echo 1 > m1.txt && ${COMMIT} && echo 1 > "left behind.txt"` },
+      /uncommitted[\s\S]*left behind\.txt/,
+    ],
+    ...["all", "build", "e2e"].map((name) => [
+      `the script finds that checks/${name}.sh fails, whatever the session said`,
+      { run: `touch broken-${name} && ${COMMIT}` },
+      new RegExp(`failed \\(sh checks/${name}\\.sh\\)[\\s\\S]*1 problem in ${name}`),
+    ]),
+    ["no reviewer ran", { reviewer: null }, /No reviewer/],
+    [
+      "the reviewer didn't finish",
+      { reviewer: { subagent_type: "reviewer", status: "failed" } },
+      /No reviewer/,
+    ],
+    [
+      "another kind of subagent ran",
+      { reviewer: { subagent_type: "Explore", status: "completed" } },
+      /No reviewer/,
+    ],
+  ];
+  for (const [what, plan, why] of NOT_DONE)
+    test(`a milestone isn't done when ${what}`, async (t) => {
+      const { git, run, state } = setup(t);
+      const r = await run([SPEC], { plan: { 1: plan } });
+      assert.equal(r.status, 1, r.stdout + r.stderr);
+      const { milestones, stopped } = state();
+      assert.deepEqual(
+        milestones.map((m) => m.status),
+        ["failed", "waiting"],
+      );
+      assert.equal(milestones[0].problems.length, 1, "only the one that isn't true");
+      assert.match(milestones[0].problems[0], why);
+      assert.ok(stopped);
+      assert.equal(r.sessions.length, 1, "the next milestone doesn't start");
+      assert.match(
+        git("show", `HEAD:${SPEC}`),
+        /^Status: (building|approved) /m,
+        "the spec isn't marked done",
+      );
+
+      assert.match(r.stdout, /^Stopped at milestone 1, "Search"\./m);
+      assert.ok(r.stdout.includes(milestones[0].problems[0]));
+      assert.match(r.stdout, /✗ 1  Search\n  · 2  Mark a book as read/);
+      assert.doesNotMatch(r.stdout, /Done:/);
+    });
+
+  test("names everything that's wrong at once, and a later milestone keeps the earlier ones", async (t) => {
+    const { git, run, state } = setup(t);
+    const plan = { 2: { run: "touch broken-all broken-e2e", reviewer: null } };
+    const r = await run([SPEC], { plan });
+    assert.equal(r.status, 1);
+    const [first, second] = state().milestones;
+    assert.deepEqual([first.status, second.status], ["done", "failed"]);
+    assert.equal(second.problems.length, 5, second.problems.join("\n"));
+    assert.equal(second.from, first.to);
+    assert.equal(git("rev-parse", "HEAD"), first.to);
+    assert.match(r.stdout, /✓ 1  Search\n  ✗ 2  Mark/);
+  });
+
+  test("stops when the branch was switched, and touches nothing", async (t) => {
+    const { git, run, ran, state } = setup(t);
+    const r = await run([SPEC], {
+      plan: { 1: { run: `git switch -qc other && echo 1 > m1.txt && ${COMMIT}` } },
+    });
+    assert.equal(r.status, 1);
+    assert.match(r.stdout, /Stopped at milestone 1[\s\S]*is on "other" now/);
+    assert.equal(state().milestones[0].status, "stopped");
+    assert.equal(git("symbolic-ref", "--short", "HEAD"), "other");
+    assert.equal(git("log", "-1", "--format=%s"), "feat: milestone 1");
+    assert.deepEqual(ran(), ["all", "build", "e2e"], "it doesn't check the wrong branch");
+  });
+
+  test("a pre-commit check that refuses stops the run, and isn't skipped", async (t) => {
+    const { git, run, state, write } = setup(t, {
+      files: {
+        "hooks/pre-commit": `git show ":${SPEC}" | grep -q "^Status: done" || exit 0\necho "no way" >&2\nexit 1\n`,
+      },
+    });
+    fs.chmodSync(path.join(git("rev-parse", "--show-toplevel"), "hooks/pre-commit"), 0o755);
+    write("hooks/pre-commit", `#!/bin/sh\n${git("show", "HEAD:hooks/pre-commit")}\n`);
+    git("commit", "-qam", "hook");
+    git("config", "core.hooksPath", "hooks");
+    const r = await run();
+    assert.equal(r.status, 1);
+    assert.match(r.stdout, /^Stopped\. [\s\S]*no way/m);
+    assert.match(state().stopped, /no way/);
+    assert.match(git("show", `HEAD:${SPEC}`), /^Status: building/m);
+  });
+
+  // --- sessions that hang, and stopping ---
+  const gone = async (pid) => {
+    for (let i = 0; i < 100; i++) {
+      try {
+        process.kill(pid, 0);
+      } catch {
+        return true;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    return false;
+  };
+
+  test("a session that gave its report but left something running is ended, with what it left", async (t) => {
+    const r = await setup(t).run([SPEC], { plan: { 1: { background: true } } });
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    assert.equal(r.sessions.length, 2);
+    assert.ok(await gone(r.sessions[0].server), "the server it started is still there");
+  });
+
+  test("a session that's quiet for long, without a report, is left to work", async (t) => {
+    const plan = { 1: { run: `sleep 1.5 && echo 1 > m1.txt && ${COMMIT}` } };
+    const r = await setup(t).run([SPEC], { plan, BUILD_SPEC_MINUTE_MS: "50" });
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    assert.match(
+      r.stdout,
+      /milestone 1 of 2: still building, 10 min \(try 1\)\n[\s\S]*still building, 20 min \(try 1\)/,
+    );
+  });
+
+  for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"])
+    test(`${signal} stops the session and what it started, and says where the run is`, async (t) => {
+      const { run, runFiles, sessions, state } = setup(t);
+      const ended = run([SPEC], { plan: { 1: { background: true, hangs: true } } });
+      while (!sessions().length) await new Promise((resolve) => setTimeout(resolve, 50));
+      ended.child.kill(signal);
+      const r = await ended;
+      assert.equal(r.status, 1, r.stdout + r.stderr);
+      assert.match(r.stdout, /Stopped at milestone 1, "Search"\. It was stopped from outside/);
+      assert.equal(state().milestones[0].status, "stopped");
+      assert.ok(await gone(r.sessions[0].pid), "the session");
+      assert.ok(await gone(r.sessions[0].server), "the server it started");
+      assert.ok(!fs.existsSync(path.join(runFiles, "../lock")));
+    });
+
+  test("stopping it during the first checks stops those too, and nothing has started", async (t) => {
+    const project = setup(t, {
+      files: { "checks/all.sh": "mkdir -p test-results; sleep 60 &\necho $! > test-results/ran\nwait\n" },
+    });
+    const before = snapshot(project);
+    const ended = project.run();
+    while (!project.ran()[0]) await new Promise((resolve) => setTimeout(resolve, 50));
+    ended.child.kill("SIGINT");
+    const r = await ended;
+    assert.equal(r.status, 1);
+    assert.match(r.stderr, /Not started\. It was stopped/);
+    unchanged(project, before, r);
+    assert.ok(await gone(Number(project.ran()[0])), "the check's own process");
+  });
+
+  test("uses the model you normally use, and --model changes it", async (t) => {
+    const { app, env, run, write } = setup(t, {
+      files: { ".gitignore": "test-results/\n.claude/settings.local.json\n" },
+    });
+    const model = async (args = [], more) => {
+      for (const f of ["../seen.jsonl", ".git/build-spec"])
+        fs.rmSync(path.join(app, f), { recursive: true, force: true });
+      execFileSync("git", ["switch", "-q", "main"], { cwd: app });
+      spawnSync("git", ["branch", "-qD", BRANCH], { cwd: app });
+      const { sessions } = await run([SPEC, ...args], { plan: { 1: { reviewer: null } }, ...more });
+      const [{ args: seen }] = sessions;
+      return seen.includes("--model") ? seen[seen.indexOf("--model") + 1] : null;
+    };
+    const settings = (folder, name) => {
+      fs.mkdirSync(folder, { recursive: true });
+      fs.writeFileSync(path.join(folder, "settings.json"), JSON.stringify({ model: name }));
+    };
+    assert.equal(await model(), null);
+    settings(path.join(env.HOME, ".claude"), "yours");
+    assert.equal(await model(), "yours");
+    settings(path.join(app, "../config"), "configured");
+    assert.equal(await model([], { CLAUDE_CONFIG_DIR: path.join(app, "../config") }), "configured");
+    write(".claude/settings.local.json", '{ "model": "here" }');
+    assert.equal(await model(), "here");
+    assert.equal(await model([], { ANTHROPIC_MODEL: "from-env" }), "from-env");
+    assert.equal(await model(["--model", "haiku"], { ANTHROPIC_MODEL: "from-env" }), "haiku");
+  });
+});
