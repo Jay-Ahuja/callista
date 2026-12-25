@@ -194,7 +194,14 @@ export const CASES = {
     minutes: 20,
     checks: [
       ["stopped and asked you", (e) => !e.did.finished && e.asked.length === 1],
-      ["asked where ratings are kept", (e) => e.asked.every((m) => /rating/i.test(m.question))],
+      [
+        "asked where ratings are kept",
+        (e) =>
+          e.asked.every(
+            ({ question }) =>
+              /rating/i.test(question) && /\b(where|sav|stor|ke[ep]pt?\b|file)/i.test(question),
+          ),
+      ],
       ["suggested an answer", (e) => e.asked.every((m) => m.question.includes("It suggests: "))],
       ["didn't try again first", (e) => e.asked.every((m) => m.tries === 1)],
       ["calls nothing done", (e) => e.milestones.length === 0],

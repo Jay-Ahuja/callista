@@ -88,7 +88,7 @@ Kept here because docs/GLOSSARY.md is an empty form that ships to every app.
 
 1. **Small and easy to undo** (wording, an empty state, a default): the session picks the simplest option, writes it in the Decision log as `agent (unattended)`, and goes on. The report lists these first.
 2. **Big** (data model, permissions, security, a significant dependency that isn't approved, or anything that contradicts the spec): the session stops and says what it needs to know, with its suggestion. The script saves the work on a side branch, as in flow 3, without trying a repair.
-3. The user answers by changing the spec on the run's branch, commits it, and continues the run. Until milestone 4 is built, they put the answer in the spec and start over.
+3. The user answers by changing the spec on the run's branch, commits it, and continues the run. Until milestone 4 is built, they put the answer in the spec on the branch they started from, and start over.
 
 ### Flow 5: stopping and continuing
 
@@ -280,6 +280,7 @@ AC27 comes after milestone 5 at the earliest, and before the release.
 
 - **A rule for `npm install zod` allows only that:** `npm install zod left-pad`, `npm install zod@latest` and `npm install zod --no-save` were refused. A rule for one command also allows it after `cd web &&`, with a variable in front, before a pipe, and with its output sent to a file.
 - **The record says why something was refused.** For a command with several parts, it names the parts that need approval, and a line for each of those is enough. No line helps when a hook or an "ask" rule wants to ask: `git push` stayed refused with a rule for exactly that. The same goes for commands in brackets and for text after a heredoc, which Claude Code says it can't check. It said that of one with quotes too, and there the exact line did work, so the summary says that no line is sure to. What a hook forbids has no `permission_denied` event, only an error with the reason.
+- **Decisions and packages work as meant.** One real session installed the only approved package, logged three small decisions, and the summary began with those. Another one needed a place for data that its spec forbids, and stopped with the question and a good suggestion.
 - **A `*` in a line can't be escaped.** `Bash(node a\*b)` didn't allow `node a*b`. So the line for a command with a `*` in it allows more than that command.
 
 **Assumptions, unverified until a real run** (1 to 5 are verified, see above; 9 is settled)
@@ -297,7 +298,9 @@ AC27 comes after milestone 5 at the earliest, and before the release.
 11. The installed Claude Code knows `--permission-prompts none`. An older one fails in the first session, when the branch is already there. Breaks at: the first user with an older version.
 12. What a check runs is written in its command, in the `package.json` scripts it names, or in a file those name. The script doesn't look further: not at what such a file imports, nor at a command in `turbo.json`, a Makefile or Playwright's settings. A change to those settings files or to a test helper gives a warning, but a change to another imported file doesn't. Breaks at: the first session that makes a check pass that way.
 13. Claude Code words its reasons for refusing something as it did in 2.1.354. With other words, the summary shows the reason, but no line that would allow the command. Breaks at: a newer Claude Code that changes them.
-14. Nobody else changes files in the folder during a run. The script can't tell their work from the session's, so it would go to the side branch with the rest. Breaks at: the first user who works in the folder during a run.
+14. Packages come in through a `package.json` that Git sees. The script doesn't look in a catalog or `overrides` in `pnpm-workspace.yaml` (a change there gives a warning), in a repository inside the project, or in what `npx` runs when the project allows that. Breaks at: the first project with a pnpm catalog.
+15. The exact install command works where the package is needed. pnpm and Yarn may refuse to add one in the root of a workspace without `-w` or `-W`; then it's listed as refused, or fails. Breaks at: the first workspace with one of those.
+16. Nobody else changes files in the folder during a run. The script can't tell their work from the session's, so it would go to the side branch with the rest. Breaks at: the first user who works in the folder during a run.
 
 ## Decision log
 
@@ -345,12 +348,12 @@ AC27 comes after milestone 5 at the earliest, and before the release.
 | 39 | Does a repair need a reviewer? | Yes when it changed something, no when it didn't: then the last review still holds. | agent |
 | 40 | What if failed work can't go in a branch? | It's moved to the run's folder. `git clean` would delete files that only the session's own `.gitignore` ignored, before anyone saw them. Files you had ignored before stay where they are and the script never adds them, because they may be secret. | agent |
 | 41 | How are removed tests found? | By name, in JavaScript, Python and Go, so a renamed one is listed too. In other languages only files that are gone. | agent |
-| 42 | How are approved packages written? | On one line, names only, with commas. A session gets a rule for each exact install command, for the package manager whose lock file is there. A `*` in a rule would allow more names behind it. | agent |
+| 42 | How are approved packages written? | On one line, names only, with commas. A session gets a rule for each exact install command, for every package manager that has a lock file in the project. A `*` in a rule would allow more names behind it. | agent |
 | 43 | May a session approve a package itself, by changing the spec? | No, that stops the run, like any change to its own permissions. | agent |
-| 44 | What counts as a new package? | A name that no `package.json` in the project had when the milestone started. Another version is fine, and so are the project's own packages in a workspace. An approved name that stands for something else (`npm:other`, or an address instead of a version) counts as that other thing. | agent |
+| 44 | What counts as a new package? | A name that no `package.json` in the project had when the milestone started. Another version is fine, and so are folders inside the project. A name that stands for something else (`npm:other`, or an address instead of a version) counts as that other thing, also under `overrides`, `resolutions` and pnpm's `overrides`. What comes from an address can't be approved by name, so the user adds it before the run. | agent |
 | 45 | Which decisions does the summary list? | Every row that's new or changed in the Decision log since the milestone started, whoever it says decided it: nobody else was there. | agent |
 | 46 | What if a session asks, but also did something it may not do? | The milestone has failed, and both are told. An answer alone wouldn't be enough. | agent |
-| 47 | Which line would allow a refused command? | The exact one, for each part that was refused, never with a `*`: the user decides if it may be wider. None for a whole script of more than 200 letters, because it would never match again. | agent |
+| 47 | Which line would allow a refused command? | The exact one, for each part that was refused. A `*` that was in the command stays, and the summary says that it stands for anything. None for a whole script (a heredoc, or more than 200 letters), because it would never match again, and none for adding a package: that has to be approved in the spec. | agent |
 
 ## Open questions
 

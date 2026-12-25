@@ -166,7 +166,7 @@ const decisionsIn = (markdown) =>
 /** What the spec says after "Approved packages:", as { line, value }. */
 const approvals = (markdown) =>
   linesOf(markdown).flatMap(({ line, text }) => {
-    const [, value] = /^(?:[-*+] +)?\**Approved packages:?\**:? *(.*)$/i.exec(text) ?? [];
+    const [, value] = /^(?:[-*+] +)?\**Approved packages(?::\**|\**:) *(.*)$/i.exec(text) ?? [];
     return value === undefined ? [] : [{ line, value }];
   });
 /** The names of the packages that a session may install. Read once, before a session could change them. */
@@ -180,7 +180,8 @@ function approvedPackages(markdown) {
         .replace(/\.$/, "")
         .split(",")
         .map((name) => name.trim().replace(/^`(.*)`$/, "$1"));
-  if (another || !names.every((name) => /^(@[a-z\d~][\w.~-]*\/)?[a-z\d~][\w.~-]*$/i.test(name)))
+  const NAME = /^(?!(tbd|todo|nothing|unknown)$)(@[a-z\d~][\w.~-]*\/)?[a-z\d~][\w.~-]*$/i;
+  if (another || !names.every((name) => NAME.test(name)))
     stop(
       `Can't read the approved packages: ${spec}:${first.line} should be the only such line, and say "none" or the names in package.json, with a comma between them and without versions.\n  ${first.value}`,
     );
@@ -293,19 +294,25 @@ function readCommands() {
 }
 
 // --- a session ---
-/** The commands that install one approved package. Exact ones: a rule with a * would allow more names behind it. */
-function installs(name) {
-  const has = (lockfile) => fs.existsSync(path.join(project, lockfile));
-  if (has("pnpm-lock.yaml")) return [`pnpm add ${name}`, `pnpm add -D ${name}`];
-  if (has("yarn.lock")) return [`yarn add ${name}`, `yarn add -D ${name}`];
-  if (has("bun.lock") || has("bun.lockb")) return [`bun add ${name}`, `bun add -d ${name}`];
-  return [`npm install ${name}`, `npm install -D ${name}`];
+/** What each lock file's package manager says to add a package, and to add one for development. */
+const MANAGERS = {
+  "package-lock.json": ["npm install", "npm install -D"],
+  "pnpm-lock.yaml": ["pnpm add", "pnpm add -D"],
+  "yarn.lock": ["yarn add", "yarn add -D"],
+  "bun.lock": ["bun add", "bun add -d"],
+  "bun.lockb": ["bun add", "bun add -d"],
+};
+/** The commands that install the approved packages. Exact ones: a rule with a * would allow more names behind it. */
+function installs() {
+  const here = new Set(files("ls-files").map((f) => path.posix.basename(f)));
+  const used = Object.keys(MANAGERS).filter((lockfile) => here.has(lockfile));
+  const adds = (used.length ? used : ["package-lock.json"]).flatMap((lockfile) => MANAGERS[lockfile]);
+  return approved.flatMap((name) => adds.map((add) => `${add} ${name}`));
 }
 const rules = () =>
-  `You are one session of an unattended run: nobody is watching, and nobody can answer. Don't ask questions and don't wait for approval. Build only the milestone you're given, on the current branch, and don't start the next one. When the spec doesn't settle something, it depends on how big it is. Small and easy to undo, such as wording, an empty state or a default: pick the simplest option, and add a row to the spec's Decision log with "agent (unattended)" under "Decided by". Big, which is the data model, permissions, security, a package that you can't do without and that isn't approved, or anything that contradicts the spec: don't choose, and don't build it. Stop there and report "needs you", with the question and what you suggest. ${
+  `You are one session of an unattended run: nobody is watching, and nobody can answer. Don't ask questions and don't wait for approval. Build only the milestone you're given, on the current branch, and don't start the next one. When the spec doesn't settle something, it depends on how big it is. Small and easy to undo, such as wording, an empty state or a default: pick the simplest option, and add a row to the spec's Decision log with "agent (unattended)" under "Decided by". Big, which is the data model, permissions, security, a package that you can't do without and that isn't approved, or anything that contradicts the spec: don't choose, and don't build it. Stop there and report "needs you", with the question and what you suggest. The question goes in your report only, not in the spec. ${
     approved.length
-      ? `You may install these packages and no others, one at a time and with exactly these commands, in the folder of the package.json that needs them: ${approved
-          .flatMap(installs)
+      ? `You may install these packages and no others, one at a time and with exactly these commands, in the folder of the package.json that needs them: ${installs()
           .map((command) => `\`${command}\``)
           .join(", ")}.`
       : "No packages are approved, so install none."
@@ -336,7 +343,7 @@ async function session(m, at) {
   // they may allow more, but what they forbid is passed along. So is the project's allow list, which Claude Code ignores
   // until you trust the folder.
   const prompt = `/build ${spec} milestone ${m.number}${m.tries > 1 ? repair(m) : ""}`;
-  const allow = allowed.concat(approved.flatMap(installs).map((command) => `Bash(${command})`));
+  const allow = allowed.concat(installs().map((command) => `Bash(${command})`));
   const args = ["-p", prompt, "--append-system-prompt", rules()]
     .concat("--output-format", "stream-json", "--verbose", "--json-schema", JSON.stringify(REPORT))
     .concat("--permission-mode", "acceptEdits", "--permission-prompts", "none")
@@ -390,11 +397,11 @@ function readRecord(log) {
     }
     if (e.type === "user")
       // Plain text has only letters here, without an error.
-      for (const c of e.message.content)
+      for (const c of e.message?.content ?? [])
         if (c.is_error && typeof c.content === "string") errors.set(c.tool_use_id, c.content);
     if (e.type !== "system") continue;
     if (e.subtype === "permission_denied")
-      reasons.set(e.tool_use_id, e.message.split("What required approval: ").at(-1));
+      reasons.set(e.tool_use_id, e.message?.split("What required approval: ").at(-1));
     if (e.subtype === "init") record.model = e.model;
     if (e.subtype === "task_started" && e.subagent_type === "reviewer") reviewers.add(e.task_id);
     if (e.subtype === "task_notification" && e.status === "completed" && reviewers.has(e.task_id))
@@ -413,37 +420,55 @@ function pieces(command) {
     else found[found.length - 1] += token;
   return found.map((piece) => piece.trim()).filter(Boolean);
 }
+/** Whether a command adds a package by name, and not only installs what package.json says. */
+const addsPackage = (command) =>
+  /^((then|do|else) )?(npm|pnpm|yarn|bun) (i|install|add)( .*)? [^-\s]/.test(
+    command
+      .replace(/\s*\d*&?[<>].*$/s, "") // where its output goes
+      .replace(/ (--prefix|--workspace|--filter|--cwd|-w|-C)[ =]\S+/g, ""),
+  );
 /**
- * What a session wasn't allowed to do, and the lines for the project's settings that would allow it, or why none would.
- * The reasons and what a line does were seen in Claude Code 2.1.354 on 2026-12-25.
+ * What a session wasn't allowed to do, with the lines for the project's settings that would allow it, and what to know
+ * about those. The reasons and what a line does were seen in Claude Code 2.1.354 on 2026-12-25.
  */
-function refusal({ tool_name: tool, tool_input: input }, reason, error) {
-  const command = input.command ?? `${tool} ${input.file_path ?? input.url ?? input.query ?? ""}`.trim();
-  const no = (why) => ({ command, lines: [], why });
-  if (!reason) return no(`No line allows this: ${error ?? "a hook or a rule forbids it"}`);
-  const unsure = no(`No line is sure to allow this: ${reason}`); // it can't be checked, or isn't a matter of permission
-  if (tool === "Bash") {
-    if (reason.includes("requested permissions to use Bash"))
-      return no("No line allows this: the project's settings or a hook want to ask you first");
-    const [, parts] =
-      /^This Bash command contains multiple operations\. .*? approval: ([^]*)/.exec(reason) ?? [];
-    if (!parts && !reason.startsWith("This command requires approval")) return unsure;
-    const refused = parts ? pieces(command).filter((piece) => parts.includes(piece)) : [];
-    // A loop only makes sense as a whole.
-    const loop = refused.some((p) => /^(for|while|until|if|case|do|then|else|elif|done|fi|esac)\b/.test(p));
-    const lines = (refused.length && !loop ? refused : [command]).map((c) => `Bash(${c})`);
-    if (lines.some((line) => line.length > 200))
-      return no("It's a whole script, so a line for exactly this would never be of use again");
-    return { command, lines };
-  }
-  if (input.file_path)
-    return reason.includes("outside allowed working directories")
-      ? { command, lines: [`${tool === "Read" ? "Read" : "Edit"}(/${input.file_path})`] }
-      : unsure;
-  return {
-    command,
-    lines: [URL.canParse(input.url) ? `${tool}(domain:${new URL(input.url).hostname})` : tool],
-  };
+function refusal({ tool_name: tool, tool_input: input = {} }, reason, error) {
+  const file = input.file_path ?? input.notebook_path;
+  const about = file ?? input.url ?? input.query ?? input.skill ?? JSON.stringify(input);
+  const told = (lines, why) => ({ command: input.command ?? `${tool} ${about}`, lines, ...(why && { why }) });
+  if (!reason) return told([], `No line allows this: ${error ?? "a hook or a rule forbids it"}`);
+  if (tool === "Bash" && reason.includes("requested permissions to use Bash"))
+    return told([], "No line allows this: the project's settings or a hook want to ask you first");
+  const [, parts] =
+    /^This Bash command contains multiple operations\. .*? approval: ([^]*)/.exec(reason) ?? [];
+  if (tool === "Bash" && (parts || reason.startsWith("This command requires approval")))
+    return told(...linesFor(input.command, parts));
+  if (file && reason.includes("outside allowed working directories"))
+    return told([`${tool === "Read" ? "Read" : "Edit"}(/${file})`]);
+  if (tool === "WebFetch" && URL.canParse(input.url))
+    return told([`WebFetch(domain:${new URL(input.url).hostname})`]);
+  if (tool === "WebSearch") return told(["WebSearch"]);
+  if (tool === "Skill" && input.skill) return told([`Skill(${input.skill}${input.args ? " *" : ""})`]);
+  return told([], `No line is sure to allow this: ${reason}`); // it can't be checked, or it's something we don't know
+}
+/** The lines for a command that needs approval, or for its `parts` that do, and what to know about them. */
+function linesFor(command, parts) {
+  const escaped = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const needed = (piece) => new RegExp(`(^|, |[;&|\\n] *)${escaped(piece)}( *[;&|\\n]|, |$)`).test(parts);
+  const named = parts ? pieces(command).filter(needed) : [];
+  // A loop, or a command inside another one, only makes sense as a whole.
+  const nested = named.some((p) => /^(do|then|done|fi|esac)\b|\$\(|`|\[\[/.test(p));
+  const refused = named.length && !nested ? named : [command];
+  if (refused.some((c) => c.length > 200 || /<<(?!<)/.test(c)))
+    return [[], "It's a whole script, so a line for exactly this would never be of use again"];
+  const adds = (c) => pieces(c).some(addsPackage);
+  const lines = refused.filter((c) => !adds(c)).map((c) => `Bash(${c})`);
+  const why = [
+    refused.some(adds) &&
+      'A package has to be under "Approved packages" in the spec, and is added by its name only: a line for it here would only end the next run.',
+    lines.some((line) => line.includes("*")) &&
+      "A * in a line stands for anything, so it allows more than this command.",
+  ];
+  return [lines, why.filter(Boolean).join(" ")];
 }
 
 /** Everything that keeps a milestone from being done. A session saying it's done is only the first of it. */
@@ -532,10 +557,10 @@ const TESTS =
   /(^|\/)(tests?|__tests__|e2e)\/|[._-](test|spec)\.\w+$|(^|\/)test_[^/]+$|Tests?\.(java|kt|cs|swift|php)$/;
 /** The settings of the tools that do the checking. A milestone may need to change those. */
 const SETTINGS =
-  /(^|\/)([^/]+\.config\.[cm]?[jt]s|[jt]sconfig[^/]*\.json|\.(?!git|docker)[\w-]+(rc|ignore)(\.\w+)?|(biome|turbo|nx)\.jsonc?|(pytest|tox|mypy)\.ini|setup\.cfg|(pyproject|ruff)\.toml|(vitest|jest)\.(setup|workspace)\.\w+|conftest\.py|[Mm]akefile|justfile)$/;
+  /(^|\/)([^/]+\.config\.[cm]?[jt]s|[jt]sconfig[^/]*\.json|\.(?!git|docker)[\w-]+(rc|ignore)(\.\w+)?|(biome|turbo|nx)\.jsonc?|pnpm-workspace\.yaml|(pytest|tox|mypy)\.ini|setup\.cfg|(pyproject|ruff)\.toml|(vitest|jest)\.(setup|workspace)\.\w+|conftest\.py|[Mm]akefile|justfile)$/;
 
-/** package.json files in these are data for tests. */
-const FIXTURES = /(^|\/)(__fixtures__|fixtures?|testdata)\//;
+/** package.json files in these are data for tests, or somebody else's. */
+const FIXTURES = /(^|\/)(__fixtures__|fixtures?|testdata|node_modules)\//;
 const isPackage = (f) => path.posix.basename(f) === "package.json" && !FIXTURES.test(f);
 const packagesAt = (commit) => files("ls-tree", "-r", "--name-only", commit).filter(isPackage);
 /** What a package.json says; undefined when it's gone or broken. */
@@ -544,28 +569,45 @@ const parsed = (text) => {
     return JSON.parse(text);
   } catch {}
 };
+/**
+ * The packages that a package.json asks for, by what they really are: a name may stand for another package, or for one
+ * that isn't in the registry. Without the project's own.
+ */
+function sources(f, text) {
+  const inProject = (to) =>
+    !path.posix.isAbsolute(to) && !path.posix.join(path.posix.dirname(f), to).startsWith("..");
+  const source = (name, wanted) => {
+    const version = String(wanted);
+    const [, kind, to] = /^([a-z]+):(.*)$/is.exec(version) ?? [];
+    if (kind === "workspace") return [];
+    if (["file", "link", "portal"].includes(kind) && inProject(to) && !/\.(tgz|tar|tar\.gz)$/.test(to))
+      return [];
+    if (kind === "npm" && (/^@?[^@]+@/.test(to) || !/^[\^~<>=*\d]/.test(to))) return [/^@?[^@]*/.exec(to)[0]];
+    const plain =
+      !/[:/]/.test(version) || ["npm", "catalog", "patch"].includes(kind) || version.startsWith("$");
+    // Another version from the same address is still the same package.
+    return [plain ? name : `${name} (${version.replace(/#.*/s, "").replace(/\d+(\.\d+)+/g, "*")})`];
+  };
+  const p = parsed(text) ?? {};
+  const asked = [p.dependencies, p.devDependencies, p.peerDependencies, p.optionalDependencies]
+    .flatMap((list) => Object.entries(list ?? {}))
+    .flatMap(([name, version]) => source(name, version));
+  /** These only change what another package gets, so a plain version isn't a new package. */
+  const replaced = (list) =>
+    Object.entries(list ?? {}).flatMap(([name, to]) =>
+      to && typeof to === "object" ? replaced(to) : source(name, to).filter((is) => is !== name),
+    );
+  return [...asked, ...[p.overrides, p.resolutions, p.pnpm?.overrides].flatMap(replaced)];
+}
 /** The packages that are in any package.json now, weren't in one before, and aren't approved. */
 function unapproved(from) {
-  const was = packagesAt(from).map((f) => parsed(fileAt(from, f)) ?? {});
-  const is = files("ls-files", "--cached", "--others", "--exclude-standard")
-    .filter(isPackage)
-    .map((f) => parsed(fileNow(f)) ?? {});
-  const own = new Set(is.map((p) => p.name)); // the project's own, in a workspace
-  /** What a dependency really is: its name may stand for another package, or for one that isn't in the registry. */
-  const source = ([name, version]) => {
-    const [, other] = /^npm:(@?[^@]+)/.exec(version) ?? [];
-    if (other) return other;
-    const elsewhere = /[:/]/.test(version) && !/^(workspace|catalog):/.test(version) && !own.has(name);
-    return elsewhere ? `${name} (${version.replace(/#.*/, "")})` : name;
-  };
-  const sources = (packages) =>
-    packages.flatMap((p) =>
-      ["dependencies", "devDependencies", "peerDependencies", "optionalDependencies"].flatMap((key) =>
-        Object.entries(p[key] ?? {}).map(source),
-      ),
-    );
-  const fine = new Set([...sources(was), ...own, ...approved]);
-  return [...new Set(sources(is))].filter((name) => !fine.has(name));
+  const is = files("ls-files", "--cached", "--others", "--exclude-standard").filter(isPackage);
+  const fine = new Set([
+    ...packagesAt(from).flatMap((f) => sources(f, fileAt(from, f))),
+    ...is.map((f) => parsed(fileNow(f))?.name), // the project's own, in a workspace
+    ...approved,
+  ]);
+  return [...new Set(is.flatMap((f) => sources(f, fileNow(f))))].filter((name) => !fine.has(name));
 }
 const RUNNER = /^(node|bun|deno|tsx|ts-node|(ba|z|da)?sh|python[\d.]*|ruby|php|perl)$/;
 /** The commands in a line of shell, each as a list of words. What's quoted and has spaces is taken for one more line. */
@@ -643,9 +685,9 @@ function offLimits(m) {
   const packages = unapproved(m.from);
   return [
     guards.length &&
-      `It changed ${some(guards)}. A session may not change its own permissions, or what checks its work, so there is no repair for this. If the milestone needs it, change it yourself and start over.`,
+      `It changed ${some(guards)}. A session may not change its own permissions, or what checks its work, so there is no repair for this.`,
     packages.length &&
-      `It added packages that the spec doesn't approve: ${some(packages)}. There is no repair for this. If the milestone needs them, add their names to "Approved packages" in the spec and start over.`,
+      `It added packages that the spec doesn't approve: ${some(packages)}. There is no repair for this. If the milestone needs them, name them under "Approved packages" in the spec.${packages.some((name) => name.includes(" (")) ? " What has an address behind it can't be approved by name: add that to package.json yourself." : ""}`,
   ].filter(Boolean);
 }
 const question = ({ question, suggestion, summary }) =>
@@ -744,6 +786,10 @@ function otherKeys(before, after) {
 }
 
 // --- the run ---
+/** What to do when it's up to you. Not on this branch, since starting over means that it has to go. */
+const startOver = (status) =>
+  `${status === "needs you" ? "Put your answer in the spec" : "If the milestone does need that, make the change yourself"} on ${home}, not here, and commit it. Then delete the branch ${branch} and the folder ${folder}, and start again.`;
+
 /** Someone may switch branches during a run. Then nothing here may be checked, committed or put back. */
 function stayOnBranch(others) {
   const now = git("branch", "--show-current");
@@ -865,7 +911,7 @@ function summary() {
           ...refused.flatMap(({ command, lines, why }) => [
             `  ${short(command)}`,
             ...lines.map((line) => `      ${quote(JSON.stringify(line))}`),
-            ...(lines.length ? [] : [`      ${quote(why, "      ")}`]),
+            ...(why ? [`      ${quote(why, "      ")}`] : []),
           ]),
         ].join("\n"),
       );
@@ -968,6 +1014,7 @@ if (uncommitted())
 const local = fileNow(LOCAL);
 const known = new Set(ignored()); // what the checks and your own work left in ignored places
 const from = git("rev-parse", "HEAD");
+const home = git("branch", "--show-current") || git("rev-parse", "--short", "HEAD");
 let failed;
 try {
   git("switch", "--quiet", "--create", branch);
@@ -993,7 +1040,7 @@ for (const m of state.milestones) {
   m.from = git("rev-parse", "HEAD");
   const others = branches(); // before the first try: a repair may not take a branch that has moved for how it was
   let reviewed = false; // whether a reviewer saw the work as it is now
-  let asks; // whether it's only an answer from you that's missing
+  let stuck; // the status that ends the tries: nothing a repair could do
   Object.assign(m, { decisions: [], refused: [], warnings: [] });
   do {
     const before = { head: git("rev-parse", "HEAD"), clean: !uncommitted(), checks: m.checks ?? [] };
@@ -1020,11 +1067,11 @@ for (const m of state.milestones) {
       (d) => JSON.stringify(d),
     );
     say(`${at} the session ended, checking its work`);
-    m.problems = offLimits(m);
-    asks = record.report?.status === "needs you" && !m.problems.length;
-    if (record.report?.status === "needs you") m.problems.push(question(record.report));
-    if (m.problems.length) {
-      m.problems.push(...[movedBranches(others)].filter(Boolean));
+    const off = offLimits(m);
+    const asks = record.report?.status === "needs you";
+    if (off.length || asks) {
+      stuck = off.length ? "failed" : "needs you";
+      m.problems = [...off, asks && question(record.report), movedBranches(others)].filter(Boolean);
       break;
     }
     m.problems = await check(m, record, others, reviewed);
@@ -1038,11 +1085,11 @@ for (const m of state.milestones) {
   const hidden = ignored().filter((f) => !known.has(f));
   const missing = hidden.filter((f) => !/(^|\/)node_modules\/$/.test(f)); // an install makes those again
   m.warnings.push(...missing.map((f) => `Git ignores ${f}, so a fresh clone won't have it.`), ...warnings(m));
-  m.status = asks ? "needs you" : m.problems.length ? "failed" : "done";
+  m.status = m.problems.length ? (stuck ?? "failed") : "done";
   save();
   if (m.problems.length)
     stop(
-      `It isn't done${m.tries > 1 ? ` after ${m.tries - 1} repair${m.tries > 2 ? "s" : ""}` : ""}:\n  - ${m.problems.join("\n  - ")}\n\n${setAside(m)}${asks ? " Put your answer in the spec, and start over." : ""}`,
+      `It isn't done${m.tries > 1 ? ` after ${m.tries - 1} repair${m.tries > 2 ? "s" : ""}` : ""}:\n  - ${m.problems.join("\n  - ")}\n\n${setAside(m)}${stuck ? `\n\n${startOver(stuck)}` : ""}`,
     );
   hidden.forEach((f) => known.add(f));
   // Only this script says that a spec is built, since a later start believes it.

@@ -53,6 +53,7 @@ for (const [i, { tool = "Bash", input, why, error }] of (plan.refused ?? []).ent
   if (why || error) emit({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: "t" + i, is_error: true, content: why ? message : error }] } });
 }
 emit({ type: "user", message: { content: "plain text" } });
+for (const e of plan.odd ?? []) emit(e);
 if (plan.stderr) console.error(plan.stderr);
 // Each command gets a process group of its own, like in the real one.
 const server = plan.background ? spawn("sleep", ["60"], { detached: true, stdio: "ignore" }).pid : null;
@@ -373,6 +374,7 @@ describe("scripts/build-spec.mjs", { concurrency: true }, () => {
       ["an approved package that would be read as a flag", "`zod`, `--force`"],
       ["approved packages on lines of their own", "\n  - zod"],
       ["approved packages listed twice", "none\n- Approved packages: zod"],
+      ["approved packages that aren't settled", "TBD"],
     ].map(([what, value]) => [
       what,
       { packages: `- **Approved packages:** ${value}\n` },
@@ -1072,6 +1074,7 @@ describe("scripts/build-spec.mjs", { concurrency: true }, () => {
     assert.equal(r.status, 1);
     assert.equal(git("log", "-1", "--format=%s", FAILED), "feat: milestone 1");
     assert.equal(git("log", "-1", "--format=%s"), "docs(spec): start building 01-reading-list");
+    assert.doesNotMatch(r.stdout, /make the change yourself|Put your answer/, "it isn't up to you");
   });
 
   test("a milestone that left nothing gets no side branch", async (t) => {
@@ -1457,7 +1460,10 @@ describe("scripts/build-spec.mjs", { concurrency: true }, () => {
       "It needs a decision from you: Where are ratings kept?\n    It suggests: In a file of their own.",
     ]);
     assert.ok(r.stdout.includes(m.problems[0]), r.stdout);
-    assert.match(r.stdout, /^Stopped at milestone 1, "Search"\.[\s\S]*Put your answer in the spec/m);
+    assert.match(
+      r.stdout,
+      /^Stopped at milestone 1, "Search"\.[\s\S]*Put your answer in the spec on main, not here, and commit it\. Then delete the branch build-spec\/01-reading-list and the folder \S+01-reading-list, and start again\./m,
+    );
     assert.match(r.stdout, /\n  \? 1  Search\n  · 2  Mark/);
     assert.deepEqual(ran(), ["all", "build", "e2e"], "its work isn't checked: it isn't finished");
 
@@ -1491,6 +1497,14 @@ describe("scripts/build-spec.mjs", { concurrency: true }, () => {
     assert.equal(git("log", "-1", "--format=%s", FAILED), "feat: milestone 1");
   });
 
+  test("an answer goes to the commit you started from when that wasn't a branch", async (t) => {
+    const { git, run } = setup(t);
+    git("switch", "-q", "--detach");
+    const at = git("rev-parse", "--short", "HEAD");
+    const r = await run([SPEC], { plan: { 1: { report: { status: "needs you", summary: "Hm?" } } } });
+    assert.match(r.stdout, new RegExp(`Put your answer in the spec on ${at}, not here`));
+  });
+
   test("a session that asks, but also changed what it may not change, has failed", async (t) => {
     const { run, state } = setup(t);
     const asks = { status: "needs you", summary: "x", question: "May I?" };
@@ -1502,6 +1516,7 @@ describe("scripts/build-spec.mjs", { concurrency: true }, () => {
     assert.match(m.problems[0], /^It changed \.claude\/settings\.json/);
     assert.equal(m.problems[1], "It needs a decision from you: May I?");
     assert.doesNotMatch(r.stdout, /Put your answer/);
+    assert.match(r.stdout, /If the milestone does need that, make the change yourself on main, not here/);
   });
 
   test("what it decided for you comes first in the summary, with what was in the log before left out", async (t) => {
@@ -1578,6 +1593,7 @@ describe("scripts/build-spec.mjs", { concurrency: true }, () => {
       ["yarn.lock", "yarn add", "-D"],
       ["bun.lock", "bun add", "-d"],
       ["bun.lockb", "bun add", "-d"],
+      ["web/pnpm-lock.yaml", "pnpm add", "-D"],
       ["README.md", "npm install", "-D"],
     ]) {
       const { run } = setup(t, { packages, files: { [lockfile]: "x\n" } });
@@ -1604,6 +1620,7 @@ describe("scripts/build-spec.mjs", { concurrency: true }, () => {
       approve("None. Node 22, like the `others`."),
       approve("none <!-- such as `zod` -->"),
       "<!--\n- Approved packages: zod\n-->\n",
+      "Approved packages are what they are.\n",
     ]) {
       const { run } = setup(t, { packages });
       const r = await run([SPEC, "--repairs", "0"], { plan: { 1: { reviewer: null } } });
@@ -1616,7 +1633,13 @@ describe("scripts/build-spec.mjs", { concurrency: true }, () => {
   const PACKAGES = {
     packages: approve("zod, @scope/ok"),
     files: {
-      "package.json": JSON.stringify({ dependencies: { react: "^18.0.0", mine: "github:me/mine#v1" } }),
+      "package.json": JSON.stringify({
+        dependencies: {
+          react: "^18.0.0",
+          mine: "github:me/mine#v1",
+          xlsx: "https://cdn.example.com/xlsx-0.20.2/xlsx-0.20.2.tgz",
+        },
+      }),
       "web/package.json": JSON.stringify({ name: "@app/web", devDependencies: { vite: "^7.0.0" } }),
     },
   };
@@ -1645,6 +1668,36 @@ describe("scripts/build-spec.mjs", { concurrency: true }, () => {
       "react (evil/react)",
     ],
     [
+      "in the place of another",
+      put("package.json", "overrides", { react: "npm:evil-react@1" }),
+      "evil-react",
+    ],
+    [
+      "deep in the place of another",
+      put("package.json", "overrides", { vite: { react: "npm:evil-react@1" } }),
+      "evil-react",
+    ],
+    [
+      "with Yarn's resolutions",
+      put("package.json", "resolutions", { react: "evil/react" }),
+      "react (evil/react)",
+    ],
+    [
+      "with pnpm's overrides",
+      put("package.json", "pnpm", { overrides: { "vite>react": "npm:evil-react" } }),
+      "evil-react",
+    ],
+    [
+      "as a file here",
+      put("package.json", "dependencies", { lib: "file:./lib-1.2.0.tgz" }),
+      "lib (file:./lib-*.tgz)",
+    ],
+    [
+      "from a folder that isn't in the project",
+      put("web/package.json", "dependencies", { lib: "link:../../lib" }),
+      "lib (link:../../lib)",
+    ],
+    [
       "next to approved ones",
       put("package.json", "dependencies", { zod: "4", "left-pad": "1", "is-odd": "3" }),
       "left-pad, is-odd",
@@ -1668,6 +1721,9 @@ describe("scripts/build-spec.mjs", { concurrency: true }, () => {
           m.problems[0].startsWith(`It added packages that the spec doesn't approve: ${named}. `),
           m.problems[0],
         );
+        const byName = 'name them under "Approved packages" in the spec';
+        const byHand = "What has an address behind it can't be approved by name";
+        assert.ok(m.problems[0].includes(byName) && m.problems[0].includes(byHand) === named.includes("("));
         assert.equal(ran().filter((c) => c === "all").length, 1, "nothing is run with it");
         assert.equal(git("rev-parse", "HEAD"), m.from);
         assert.equal(git("status", "--porcelain"), "");
@@ -1683,6 +1739,14 @@ describe("scripts/build-spec.mjs", { concurrency: true }, () => {
     const changes = [
       put("package.json", "dependencies", { zod: "^4.0.0", three: "npm:@scope/ok@1", react: "^19.0.0" }),
       put("package.json", "dependencies", { mine: "github:me/mine#v2", "@app/web": "file:./web" }),
+      put("package.json", "dependencies", { xlsx: "https://cdn.example.com/xlsx-0.20.3/xlsx-0.20.3.tgz" }),
+      put("package.json", "dependencies", { lib: "file:./packages/lib", lib2: "workspace:@app/lib@*" }),
+      put("web/package.json", "dependencies", { lib3: "link:../packages/lib", "@app/plain": "^1.0.0" }),
+      `mkdir plain && echo '{ "name": "@app/plain" }' > plain/package.json`,
+      put("package.json", "devDependencies", { "@scope/ok": "npm:^1.0.0", react: "patch:react@18#x.patch" }),
+      put("package.json", "overrides", { minimist: "^1.2.8", vite: { react: "$react", a: "$@scope/ok" } }),
+      // Somebody else's: a project may not ignore this folder.
+      put("node_modules/zod/package.json", "devDependencies", { rollup: "4" }),
       put("web/package.json", "dependencies", {
         react: "^19.0.0",
         "@app/ui": "workspace:*",
@@ -1750,6 +1814,60 @@ describe("scripts/build-spec.mjs", { concurrency: true }, () => {
         ["Bash(node x.mjs)", "Bash(npx foo 2>&1)", "Bash(perl -e 1 &> out)"],
       ],
       [bash("npm run a \\\n  --b", simple), ["Bash(npm run a \\\n  --b)"]],
+      // The second part was allowed already.
+      [bash("npm run dev && npm run d", needs(["npm run dev"])), ["Bash(npm run dev)"]],
+      [
+        bash('npx a "b, c" && npx d', needs(['npx a "b, c"', "npx d"])),
+        ['Bash(npx a "b, c")', "Bash(npx d)"],
+      ],
+      [
+        bash('npx a "$(ls | head)" | npx b', needs(['npx a "$(ls | head)"', "npx b"])),
+        ['Bash(npx a "$(ls | head)" | npx b)'],
+      ],
+      [bash("git status && python3 - <<'E'\nprint(1)\nE", needs(["python3 - <<'E'\nprint(1)\nE"])), []],
+      [bash("rm -f dist/*.map", simple), ["Bash(rm -f dist/*.map)"]],
+      [
+        bash("npm install left-pad 2>&1 | npx b", needs(["npm install left-pad 2>&1", "npx b"])),
+        ["Bash(npx b)"],
+      ],
+      [bash("pnpm add -D zod@latest", simple), []],
+      [bash("yarn add x", simple), []],
+      [bash("bun i x", simple), []],
+      [bash("if true; then npm i x; fi", simple), []],
+      [bash("npm install 2>&1", simple), ["Bash(npm install 2>&1)"]],
+      [bash("npm install --prefix web", simple), ["Bash(npm install --prefix web)"]],
+      [
+        {
+          tool: "Skill",
+          input: { skill: "release" },
+          why: "Claude requested permissions to use Skill, but you haven't granted it yet.",
+        },
+        ["Skill(release)"],
+      ],
+      [
+        {
+          tool: "Skill",
+          input: { skill: "ship", args: "now" },
+          why: "Claude requested permissions to use Skill, but you haven't granted it yet.",
+        },
+        ["Skill(ship *)"],
+      ],
+      [
+        {
+          tool: "NotebookEdit",
+          input: { notebook_path: "/tmp/x.ipynb" },
+          why: "Claude requested permissions to write to /tmp/x.ipynb, but you haven't granted it yet. Path is outside allowed working directories",
+        },
+        ["Edit(//tmp/x.ipynb)"],
+      ],
+      [
+        {
+          tool: "CronCreate",
+          input: { cron: "0 9 * * *" },
+          why: "Claude requested permissions to use CronCreate, but you haven't granted it yet.",
+        },
+        [],
+      ],
       [bash("for i in 1 2; do npm run y; done", simple), ["Bash(for i in 1 2; do npm run y; done)"]],
       [
         bash("ls && for i in 1; do npm run y; done", needs(["for i in 1; do npm run y; done"])),
@@ -1841,9 +1959,38 @@ describe("scripts/build-spec.mjs", { concurrency: true }, () => {
     no("git push origin main", "the project's settings or a hook want to ask you first");
     no("cat .env", 'PreToolUse:Bash hook error: git-guard: "cat .env" prints');
     for (const command of ["curl x", "wget x"]) no(command, "a hook or a rule forbids it");
+    no(
+      'CronCreate {"cron":"0 9 * * *"}',
+      "Claude requested permissions to use CronCreate",
+      "No line is sure to allow this",
+    );
+    const packages = '      A package has to be under "Approved packages" in the spec';
+    assert.ok(list.includes(`\n  pnpm add -D zod@latest\n${packages}`), list);
+    assert.ok(list.includes(`\n      "Bash(npx b)"\n${packages}`), "and the line for the rest");
+    const wide = "      A * in a line stands for anything, so it allows more than this command.";
+    assert.ok(list.includes(`\n      "Bash(rm -f dist/*.map)"\n${wide}\n`), list);
+    assert.equal(list.split(wide).length, 2, "only there");
     assert.ok(list.includes('\n  Read /etc/hosts\n      "Read(//etc/hosts)"'), list);
     assert.ok(list.includes("\n  WebFetch https://example.com/x\n"), list);
     assert.ok(list.includes("\n  WebSearch zod\n"), list);
+  });
+
+  test("events that look different don't end a run", async (t) => {
+    const { run, state } = setup(t);
+    const odd = [
+      { type: "user" },
+      { type: "system", subtype: "permission_denied", tool_use_id: "t0" },
+      {
+        type: "result",
+        structured_output: { status: "done", summary: "x" },
+        permission_denials: [{ tool_use_id: "t0", tool_name: "New" }],
+      },
+    ];
+    const r = await run([SPEC], { plan: { 1: { odd } } });
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    assert.deepEqual(state().milestones[0].refused, [
+      { command: "New {}", lines: [], why: "No line allows this: a hook or a rule forbids it" },
+    ]);
   });
 
   test("a refused script is one line in the summary, and whole in the run's own file", async (t) => {
@@ -2054,7 +2201,7 @@ describe("scripts/build-spec.mjs", { concurrency: true }, () => {
     });
     const change = [
       "echo 'export default { exclude: [1] };' > vitest.config.ts",
-      "echo '{}' > tsconfig.test.json",
+      "echo '{}' > tsconfig.test.json && echo 'packages: []' > pnpm-workspace.yaml",
       `echo '{ "scripts": {}, "jest": { "bail": 2 }, "dependencies": { "a": "1" } }' > package.json`,
       `echo '{ "type": "module", "devDependencies": { "a": "1" } }' > packages/a/package.json`,
       'mkdir packages/b && echo \'{ "type": "module" }\' > packages/b/package.json',
@@ -2073,7 +2220,7 @@ describe("scripts/build-spec.mjs", { concurrency: true }, () => {
     const r = await run([SPEC], { plan });
     assert.equal(r.status, 0, r.stdout + r.stderr);
     assert.deepEqual(state().milestones[0].warnings, [
-      'Settings and helpers that the checks may use have changed: e2e/fixtures.ts, tests/fixture/package.json, tsconfig.test.json, vitest.config.ts, "jest" in package.json.',
+      'Settings and helpers that the checks may use have changed: e2e/fixtures.ts, pnpm-workspace.yaml, tests/fixture/package.json, tsconfig.test.json, vitest.config.ts, "jest" in package.json.',
     ]);
     assert.deepEqual(state().milestones[1].warnings, [
       `Settings and helpers that the checks may use have changed: ${others.join(", ")}.`,

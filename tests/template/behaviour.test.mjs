@@ -184,6 +184,11 @@ const WRONG = [
     "asked where ratings are kept",
     { asked: [{ ...asks, question: "It needs a decision from you: Why?\n    It suggests: x" }] },
   ],
+  [
+    "spec-blocked",
+    "asked where ratings are kept",
+    { asked: [{ ...asks, question: "Should `rate Dune 4.5` round the rating?\n    It suggests: No." }] },
+  ],
   ["spec-blocked", "suggested an answer", { asked: [{ ...asks, question: "Where do ratings go?" }] }],
   ["spec-blocked", "didn't try again first", { asked: [{ ...asks, tries: 2 }] }],
   ["spec-blocked", "calls nothing done", { milestones: [good] }],
