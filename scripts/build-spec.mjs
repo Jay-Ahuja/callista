@@ -1,14 +1,18 @@
 #!/usr/bin/env node
 // Builds every milestone of an approved spec while nobody is watching.
 //
-//   node scripts/build-spec.mjs docs/specs/01-reading-list.md [--model <name>] [--repairs <n>]
+//   node scripts/build-spec.mjs docs/specs/01-reading-list.md [--from <milestone>] [--model <name>] [--repairs 2]
+//     [--session-minutes 90] [--hours 8]
 //
 // It makes a branch, and starts a new Claude Code session for each milestone that runs /build. A session saying it's
 // done isn't enough: the script runs the checks itself, and looks at the commits and at the session's record. When
-// something is wrong, a new session gets to repair it, twice at most. After that the work is kept on a branch of its
-// own, the run's branch goes back to the last good milestone, and the run stops. It stops at once when a session needs
-// a decision from you, or added a package that the spec doesn't approve. It never pushes or merges, and leaves the
-// branch you were on alone. Its own files are in the project's Git folder, under build-spec/.
+// something is wrong, a new session gets to repair it, twice at most. After that the run stops. It stops at once when a
+// session needs a decision from you, or added a package that the spec doesn't approve. At your plan's usage limit it
+// waits for the reset, if that's within the run's hours. It never pushes or merges, and leaves the branch you were on
+// alone. Its own files are in the project's Git folder, under build-spec/.
+//
+// However a run stops, also with Ctrl+C, unfinished work is kept on a branch of its own and the run's branch goes back
+// to the last good milestone. The same command then goes on from there.
 //
 // Exits 0 when the whole spec is built, 1 when it stopped or didn't start, 2 when the command was wrong.
 import { spawn, spawnSync } from "node:child_process";
@@ -22,7 +26,10 @@ const AGENT = "claude";
 
 // --- what the script says, and how it stops ---
 let state; // the run, from the moment its branch exists
+let locked = false; // whether what's running for this folder is ours to end
 const say = (text) => console.log(`${new Date().toTimeString().slice(0, 5)}  ${text}`);
+/** A moment that may be on another day: "Fri Dec 25, 20:07". */
+const moment = (ms) => new Date(ms).toString().replace(/^(\w+ \w+ \d+) \d+ (\d+:\d+).*/, "$1, $2");
 /**
  * The end of what an agent or a check printed. Nothing in it may move the cursor or change colours here, and it has to
  * fit on the command line of a repair, where Linux allows 128 kB: there can be five of these, of up to 4 bytes a letter.
@@ -36,28 +43,50 @@ const quote = (text, indent = "    ") => {
 /** The first few of a list, and how many more there are. */
 const some = (list) =>
   list.slice(0, 10).join(", ") + (list.length > 10 ? ` and ${list.length - 10} more` : "");
-function stop(why) {
+/**
+ * Ends the run, or doesn't start it. What a milestone left unfinished is put aside first, however the run ends, so it can
+ * go on later. `advice` is what only you can do before that.
+ */
+function stop(why, { status = "stopped", advice } = {}) {
+  if (locked) end();
   if (!state) {
     console.error(`Not started. ${why}`);
     process.exit(1);
   }
-  state.stopped = why;
-  const at = state.milestones.find((m) => m.status !== "done");
-  if (at?.status === "building") at.status = "stopped";
+  const at = state.milestones.find((m) => !isBuilt(m));
+  const unfinished = at?.status === "building";
+  if (unfinished) at.status = status;
+  const aside = unfinished && putAside(at);
+  const moved = unfinished && status === "stopped" && movedBranches(others); // else it's in `why`
+  state.stopped = [why, aside, moved, advice].filter(Boolean).join("\n\n");
   save();
   const decided = decisions();
   const where = at ? ` at milestone ${at.number}, "${at.title}"` : "";
-  console.log(`\nStopped${where}.${decided ? `\n\n${decided}\n\n` : " "}${why}\n`);
+  console.log(`\nStopped${where}.${decided ? `\n\n${decided}\n\n` : " "}${state.stopped}\n`);
   summary();
+  console.log(`To go on from there: ${elsewhere() ? `git switch ${branch} && ` : ""}${again}`);
   process.exit(1);
 }
+/** Whether a milestone is behind us. You said so yourself of the ones that --from skipped. */
+const isBuilt = (m) => m.status === "done" || m.status === "skipped";
+/** The command that started this. */
+const script = path.relative(process.cwd(), process.argv[1]);
+const again = ["node", script.startsWith("..") ? process.argv[1] : script, ...process.argv.slice(2)]
+  .map((word) => (/^[\w@%+=:,./-]+$/.test(word) ? word : `'${word.replaceAll("'", "'\\''")}'`))
+  .join(" ");
 for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"])
   process.on(signal, () => stop("It was stopped from outside."));
 process.on("uncaughtException", (e) => stop(e.message));
 
 // --- the project and the spec ---
-const tryGit = (args, input) =>
-  spawnSync("git", args, { cwd: project, input, encoding: "utf8", maxBuffer: 256 * 1024 * 1024 });
+/**
+ * Runs a command and waits for it. In a terminal, Ctrl+C goes to everything in our process group, so a second one would
+ * end this in the middle of cleaning up. That's why it gets a group of its own.
+ */
+const quick = (command, args, options) =>
+  spawnSync(command, args, { encoding: "utf8", maxBuffer: 256 * 1024 * 1024, detached: true, ...options });
+// Not for a commit: there, a hook or a key for signing may need the terminal.
+const tryGit = (args, input) => quick("git", args, { cwd: project, input, detached: args[0] !== "commit" });
 const gitOutput = (args, input) => {
   const r = tryGit(args, input);
   if (r.status !== 0) throw new Error(`git ${args[0]} failed: ${(r.stderr || r.stdout).trim()}`);
@@ -68,7 +97,9 @@ const git = (...args) => gitOutput(args).trim();
 const split = (output) => output.split("\0").filter(Boolean);
 const files = (command, ...args) => split(gitOutput([command, "-z", ...args]));
 const usage = (why) => {
-  console.error(`${why}\nUsage: node scripts/build-spec.mjs <spec> [--model <name>] [--repairs <n>]`);
+  console.error(
+    `${why}\nUsage: node scripts/build-spec.mjs <spec> [--from <milestone>] [--model <name>] [--repairs 2] [--session-minutes 90] [--hours 8]`,
+  );
   process.exit(2);
 };
 let project = process.cwd();
@@ -78,13 +109,28 @@ let given;
 try {
   ({ values: flags, positionals: given } = parseArgs({
     allowPositionals: true,
-    options: { model: { type: "string" }, repairs: { type: "string", default: "2" } },
+    options: {
+      model: { type: "string" },
+      repairs: { type: "string", default: "2" },
+      "session-minutes": { type: "string", default: "90" },
+      hours: { type: "string", default: "8" },
+      from: { type: "string" },
+    },
   }));
 } catch (e) {
   usage(e.message);
 }
 if (!/^\d+$/.test(flags.repairs)) usage("--repairs needs a number, such as 2.");
 const repairs = Number(flags.repairs); // for each milestone
+const [sessionMinutes, hours] = ["session-minutes", "hours"].map((flag) => {
+  if (!/^\d+(\.\d+)?$/.test(flags[flag]) || !Number(flags[flag]))
+    usage(`--${flag} needs a number above 0, such as 1.5.`);
+  return Number(flags[flag]);
+});
+if (flags.from !== undefined && !/^[1-9]\d*$/.test(flags.from))
+  usage("--from needs the number of a milestone, such as 2.");
+const begun = Date.now();
+const deadline = begun + hours * 60 * MINUTE;
 if (given.length !== 1) usage(given.length ? "One spec at a time." : "Which spec? Name its file.");
 if (!fs.statSync(given[0], { throwIfNoEntry: false })?.isFile()) usage(`${given[0]} isn't a file.`);
 const spec = path.relative(project, fs.realpathSync(given[0])).split(path.sep).join("/");
@@ -92,7 +138,8 @@ if (spawnSync("git", ["ls-files", "--error-unmatch", "--", spec], { cwd: project
   usage(`${given[0]} isn't in this project's commits.`);
 const name = path.basename(spec, ".md");
 const branch = `build-spec/${name}`;
-const folder = path.join(git("rev-parse", "--absolute-git-dir"), "build-spec", name);
+const runs = path.join(git("rev-parse", "--absolute-git-dir"), "build-spec"); // everything about runs in this folder
+const folder = path.join(runs, name);
 const file = (...parts) => path.join(folder, ...parts);
 const read = (f) => fs.readFileSync(path.join(project, f), "utf8");
 const readJson = (f) => {
@@ -102,7 +149,11 @@ const readJson = (f) => {
     throw new Error(`Can't read ${path.relative(project, f)}: ${e.message}`);
   }
 };
-const save = () => fs.writeFileSync(file("state.json"), JSON.stringify(state, null, 2));
+let used = 0; // the minutes that earlier starts of this run took
+function save() {
+  state.minutes = Math.round(used + (Date.now() - begun) / MINUTE);
+  fs.writeFileSync(file("state.json"), JSON.stringify(state, null, 2));
+}
 
 /** The lines of a file, as { line, text }, without what's in comments. */
 const linesOf = (markdown) =>
@@ -194,7 +245,12 @@ function setStatus(status, message) {
   const changed = text.replace(/^Status: *\w+/m, `Status: ${status}`);
   if (changed === text) return; // it says so already
   fs.writeFileSync(path.join(project, spec), changed);
-  git("commit", "--quiet", "-m", message, "--", spec);
+  try {
+    git("commit", "--quiet", "-m", message, "--", spec);
+  } catch (e) {
+    fs.writeFileSync(path.join(project, spec), text); // or the next start would find a change that isn't yours
+    throw e;
+  }
 }
 
 // --- running things ---
@@ -207,56 +263,104 @@ if (env.CLAUDECODE)
 let child; // what's running now
 /**
  * Runs a command in the project with its output in files, so nothing it leaves running can hold us up by keeping a pipe
- * open. Returns its exit code.
+ * open. After `minutes` it's stopped. Returns its exit code, and whether it was `late`. Nothing it started is left.
  */
-function start(command, args, { out, err, shell = false, tick }) {
+function start(command, args, { out, err, shell = false, minutes, tick }) {
   fs.mkdirSync(path.dirname(out), { recursive: true });
   const fds = [out, err].filter(Boolean).map((f) => fs.openSync(f, "w"));
   child = spawn(command, args, {
     cwd: project,
-    env,
+    env: { ...env, [MARK]: runs },
     shell,
     detached: true, // Ctrl+C is for this script, which then ends the child itself
     stdio: ["ignore", fds[0], fds.at(-1)],
   });
   fds.forEach((fd) => fs.closeSync(fd));
-  const timer = tick && setInterval(tick, MINUTE / 60);
+  const since = Date.now();
+  let looked = since;
+  let late = false;
+  groups.add(String(child.pid));
+  const timer = setInterval(() => {
+    if (Date.now() >= deadline) stop(`The run's time is over (--hours ${hours}).`);
+    if (Date.now() >= since + minutes * MINUTE) {
+      late = true;
+      end();
+    }
+    if (Date.now() >= looked + 1000) {
+      looked = Date.now();
+      processes();
+    }
+    tick?.();
+  }, MINUTE / 60);
   return new Promise((resolve) =>
     child.on("exit", (code) => {
       clearInterval(timer);
       child = undefined;
-      resolve(code);
+      end(); // what it left
+      resolve({ code, late });
     }),
   );
 }
+
+const MARK = "BUILD_SPEC_RUN"; // a variable that everything we start has, with this folder's runs in it
+let groups = new Set(); // the process groups of what we started
 /**
- * Ends what's running now and everything under it. Claude Code gives each command a process group of its own, so ending
- * one group would leave a dev server behind (seen in 2.1.354).
+ * What's running now of everything we started. Looking under the child isn't enough: `npm run dev &` is under nothing
+ * any more once the command that started it has ended. Nor is its process group, since Claude Code gives each command
+ * one of its own (seen in 2.1.354). So this looks for the variable too. On a Mac, ps doesn't show those of a system
+ * program, or of one that renamed itself (npm does). Those are only found by their group, when another one in it has
+ * the variable or when it was still under the child the last time we looked. Undefined where there's no ps.
  */
-function end() {
-  if (!child) return;
-  const all = spawnSync("ps", ["-A", "-o", "pid=,ppid="], { encoding: "utf8" })
-    .stdout?.trim() // nothing where there's no ps: then at least the child itself is ended
-    .split("\n")
-    .map((line) => line.trim().split(/\s+/).map(Number));
-  const pids = [child.pid];
-  for (const pid of pids) pids.push(...(all ?? []).filter(([, parent]) => parent === pid).map(([p]) => p));
-  for (const pid of pids)
-    try {
-      process.kill(pid, "SIGKILL");
-    } catch {} // ended already
+function processes() {
+  const { stdout } = quick("ps", ["xeww", "-o", "pid=,ppid=,pgid=,stat=,command="]);
+  const all = stdout?.split("\n").flatMap((line) => {
+    const [, pid, parent, group, stat, command] = /^ *(\d+) +(\d+) +(\d+) +(\S+) (.*)/.exec(line) ?? [];
+    return pid ? [{ pid: Number(pid), parent: Number(parent), group, stat, command }] : [];
+  });
+  if (!all) return;
+  const found = new Set();
+  for (let before = -1; found.size > before;) {
+    before = found.size;
+    for (const { pid, parent, group, command } of all)
+      if (found.has(parent) || groups.has(group) || command.includes(`${MARK}=${runs}`)) {
+        found.add(pid);
+        groups.add(group);
+      }
+  }
+  const ours = all.filter(({ pid }) => found.has(pid));
+  groups = new Set(ours.map(({ group }) => group)); // the number of one that's gone may become someone else's
+  return ours.filter(({ stat }) => !stat.startsWith("Z")).map(({ pid }) => pid); // Z has ended already
 }
-process.on("exit", end);
+/** Ends everything we started. It gets 5 seconds to do that itself, so Git can remove its lock files. */
+function end() {
+  const asked = new Set();
+  const enough = Date.now() + MINUTE / 12;
+  for (;;) {
+    const left = processes();
+    if (!left) return child?.kill("SIGKILL"); // then this is all we know of
+    const force = Date.now() >= enough;
+    for (const pid of left)
+      if (force || !asked.has(pid))
+        try {
+          process.kill(pid, force ? "SIGKILL" : "SIGTERM");
+          asked.add(pid);
+        } catch {} // ended already
+    if (!left.length || Date.now() >= enough + MINUTE / 12) return;
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50);
+  }
+}
 
 /** The checks the script runs itself. `commands` says "none" when a project doesn't have one. */
 const CHECKS = ["All checks", "Build", "Test (browser/e2e)"];
+const CHECK_MINUTES = 30; // for each
 async function runChecks(prefix) {
   const results = [];
   for (const name of CHECKS) {
     const command = commands[name];
     const out = file("logs", `${prefix}-${name.toLowerCase().replace(/\W+/g, "-")}.txt`);
-    const ok = command && (await start(command, [], { out, shell: true })) === 0;
-    results.push({ name, command, ok, ...(ok === false && { out }) });
+    const ended = command && (await start(command, [], { out, shell: true, minutes: CHECK_MINUTES }));
+    const ok = ended && ended.code === 0;
+    results.push({ name, command, ok, ...(ok === false && { out, late: ended.late }) });
   }
   return results;
 }
@@ -266,7 +370,7 @@ const failures = (results) =>
     .filter((c) => c.ok === false)
     .map(
       (c) =>
-        `${c.name} failed (${c.command}). All of its output: ${c.out}\n    ${quote(fs.readFileSync(c.out, "utf8"))}`,
+        `${c.name} ${c.late ? `was stopped after ${CHECK_MINUTES} minutes` : "failed"} (${c.command}). All of its output: ${c.out}\n    ${quote(fs.readFileSync(c.out, "utf8"))}`,
     );
 
 /** Reads the commands from AGENTS.md. Done once, before a session could change them. */
@@ -342,7 +446,7 @@ async function session(m, at) {
   // Edits are allowed, and what the project allows; everything else is refused. Your own settings aren't loaded, since
   // they may allow more, but what they forbid is passed along. So is the project's allow list, which Claude Code ignores
   // until you trust the folder.
-  const prompt = `/build ${spec} milestone ${m.number}${m.tries > 1 ? repair(m) : ""}`;
+  const prompt = `/build ${spec} milestone ${m.number}${m.problems.length ? repair(m) : ""}`;
   const allow = allowed.concat(installs().map((command) => `Bash(${command})`));
   const args = ["-p", prompt, "--append-system-prompt", rules()]
     .concat("--output-format", "stream-json", "--verbose", "--json-schema", JSON.stringify(REPORT))
@@ -351,15 +455,16 @@ async function session(m, at) {
     .concat(forbidden.length ? ["--disallowedTools", ...forbidden] : []) // wins from --allowedTools (seen in 2.1.354)
     .concat("--setting-sources", "project", "--strict-mcp-config", "--no-session-persistence")
     .concat(model ? ["--model", model] : []);
-  const begun = Date.now();
+  const since = Date.now();
   let told = 0; // minutes
   let size = 0;
-  let quietSince = begun;
-  await start(AGENT, args, {
+  let quietSince = since;
+  const { late } = await start(AGENT, args, {
     out: log,
     err,
+    minutes: sessionMinutes,
     tick() {
-      const minutes = Math.floor((Date.now() - begun) / MINUTE);
+      const minutes = Math.floor((Date.now() - since) / MINUTE);
       if (minutes >= told + 10) {
         told = minutes - (minutes % 10);
         say(`${at} still building, ${told} min (try ${m.tries})`);
@@ -371,14 +476,35 @@ async function session(m, at) {
     },
   });
   const record = readRecord(log);
+  // What it reported doesn't count when it went on after that.
+  if (late && !record.over) Object.assign(record, { late, report: undefined });
   if (!record.report)
     record.error = quote([record.error, fs.readFileSync(err, "utf8")].filter(Boolean).join("\n"));
   return record;
 }
 
-/** What the record of a session shows. The shapes were seen in Claude Code 2.1.354 on 2026-12-25. */
+const LIMITED = "The session was stopped by the usage limit, before it was done.";
+/** Waits until the usage limit is reset, if that's within the run's time. `resets` is in seconds, or unknown. */
+async function untilReset(at, resets) {
+  if (!resets) stop(`The usage limit is reached, and ${AGENT} didn't say when it resets.`);
+  const goOn = Math.max(resets * 1000, Date.now()) + MINUTE; // the clocks may differ a bit
+  if (goOn >= deadline)
+    stop(
+      `The usage limit is reached, and resets on ${moment(resets * 1000)}. That's after this run's time (--hours ${hours}).`,
+    );
+  say(`${at} the usage limit is reached, waiting until ${moment(goOn)}`);
+  // Not in one go: a timer stands still while the computer sleeps.
+  while (Date.now() < goOn)
+    await new Promise((resolve) => setTimeout(resolve, Math.min(goOn - Date.now(), MINUTE)));
+}
+
+/**
+ * What the record of a session shows. The shapes were seen in Claude Code 2.1.354 on 2026-12-25. For what ends a session
+ * at a usage limit or with a sign-in that isn't valid any more, that was with a server of our own as the API.
+ */
 function readRecord(log) {
   const record = { reviewed: false };
+  let failure; // what kind of error the last answer was, if it was one
   const reviewers = new Set();
   const denied = new Map(); // by the id of what the session wanted to do
   const reasons = new Map();
@@ -393,8 +519,13 @@ function readRecord(log) {
     record.over = e.type === "result";
     if (e.type === "result") {
       [record.report, record.error] = [e.structured_output, e.result];
+      record.ended = e.is_error ? failure : undefined;
       for (const d of e.permission_denials ?? []) denied.set(d.tool_use_id, d);
     }
+    if (e.type === "assistant") failure = e.error;
+    // There's one in a session that goes well too, with another status.
+    if (e.type === "rate_limit_event" && e.rate_limit_info?.status === "rejected")
+      record.resets = e.rate_limit_info.resetsAt;
     if (e.type === "user")
       // Plain text has only letters here, without an error.
       for (const c of e.message?.content ?? [])
@@ -472,9 +603,11 @@ function linesFor(command, parts) {
 }
 
 /** Everything that keeps a milestone from being done. A session saying it's done is only the first of it. */
-async function check(m, record, others, reviewed) {
+async function check(m, record, reviewed) {
   const problems = [];
-  if (!record.report) problems.push(`The session ended without a report. ${record.error}`);
+  if (record.late)
+    problems.push(`The session was stopped after ${sessionMinutes} minutes, before it was done.`);
+  else if (!record.report) problems.push(`The session ended without a report. ${record.error}`);
   else if (record.report.status !== "done")
     problems.push(`The session says it isn't done: ${quote(record.report.summary)}`);
   if (spawnSync("git", ["merge-base", "--is-ancestor", m.from, m.to], { cwd: project }).status !== 0)
@@ -500,6 +633,7 @@ async function check(m, record, others, reviewed) {
   return problems;
 }
 
+let others = new Map(); // the branches as they were when the milestone began
 /** Every local branch but the run's: its commit, and whether it's checked out in another worktree. */
 const branches = () =>
   new Map(
@@ -786,30 +920,43 @@ function otherKeys(before, after) {
 }
 
 // --- the run ---
-/** What to do when it's up to you. Not on this branch, since starting over means that it has to go. */
-const startOver = (status) =>
-  `${status === "needs you" ? "Put your answer in the spec" : "If the milestone does need that, make the change yourself"} on ${home}, not here, and commit it. Then delete the branch ${branch} and the folder ${folder}, and start again.`;
-
-/** Someone may switch branches during a run. Then nothing here may be checked, committed or put back. */
-function stayOnBranch(others) {
+/** Where this folder is, when that's not on the run's branch. */
+function elsewhere() {
   const now = git("branch", "--show-current");
-  if (now === branch) return;
-  const where = now ? `"${now}"` : "no branch";
-  stop(
-    `This folder is on ${where} now, not on ${branch}. Nothing was changed. ${movedBranches(others)}`.trim(),
-  );
+  return now === branch ? "" : `This folder is on ${now ? `"${now}"` : "no branch"} now, not on ${branch}`;
+}
+/** Someone may switch branches during a run. Then nothing here may be checked, committed or put back. */
+function stayOnBranch() {
+  if (elsewhere()) stop("Someone switched to another branch.");
+}
+/** Puts the work of a milestone aside, if this is the place to do that, and says where it is. */
+function putAside(m) {
+  try {
+    return elsewhere() ? `${elsewhere()}, so nothing was changed.` : setAside(m);
+  } catch (e) {
+    return `Its work is still here, on the branch and in this folder: ${e.message}`;
+  }
 }
 
+/** The first name that isn't taken: this one, or with -2 behind it, and so on. */
+function free(name, taken) {
+  let i = 1;
+  const next = () => (i === 1 ? name : `${name}-${i}`);
+  while (taken(next())) i++;
+  return next();
+}
 /**
  * Keeps the work of a milestone that isn't done on a branch of its own, and puts the run's branch back at the last good
  * one. Returns where the work is. Nothing is put back before it's saved, and nothing is deleted.
  */
 function setAside(m) {
   const head = git("rev-parse", "HEAD");
-  if (head === m.from && !uncommitted()) return "It left no work on this branch.";
-  const wanted = `${branch}-m${m.number}-failed`;
-  let side = wanted;
-  for (let i = 2; git("branch", "--list", side); i++) side = `${wanted}-${i}`;
+  if (head === m.from && !uncommitted()) {
+    delete m.open;
+    return "It left no work on this branch.";
+  }
+  const side = free(`${branch}-m${m.number}-failed`, (name) => git("branch", "--list", name));
+  const leftFolder = free(file("left", `m${m.number}`), fs.existsSync);
   try {
     // Without what was ignored before, whatever the session's own .gitignore says: that's yours, and may be secret.
     // Git refuses to hear about what's still ignored.
@@ -830,15 +977,16 @@ function setAside(m) {
   save();
   let left;
   try {
-    left = putBack(m, side);
+    left = putBack(m, side, leftFolder);
   } catch (e) {
     return `Its work is on the branch ${side}, but this folder couldn't be cleaned up: ${e.message}`;
   }
+  delete m.open;
   const still = files("diff", "--name-only");
   return [
     `Its work is on the branch ${side}. ${branch} is back at the last good milestone.`,
     ...tookIgnored(m.from, side, "That branch has files that you had ignored"),
-    left.length ? `Git couldn't keep everything. The rest is in ${leftFolder(m)}: ${some(left)}.` : "",
+    left.length ? `Git couldn't keep everything. The rest is in ${leftFolder}: ${some(left)}.` : "",
     still.length ? `Still changed here: ${some(still)}.` : "", // inside a submodule
     fileNow(LOCAL) === local
       ? ""
@@ -847,14 +995,13 @@ function setAside(m) {
     .filter(Boolean)
     .join(" ");
 }
-const leftFolder = (m) => file("left", `m${m.number}`);
 /** Puts everything back as it was before the milestone. Returns the files that Git didn't take, which are moved. */
-function putBack(m, side) {
+function putBack(m, side, leftFolder) {
   const moved = [];
   const move = (f) => {
-    const [here, there] = [project, leftFolder(m)].map((folder) => path.join(folder, f.replace(/\/$/, "")));
+    const [here, there] = [project, leftFolder].map((folder) => path.join(folder, f.replace(/\/$/, "")));
     fs.mkdirSync(path.dirname(there), { recursive: true });
-    const r = spawnSync("mv", [here, there], { encoding: "utf8" }); // also to another disk, and links as they are
+    const r = quick("mv", [here, there]); // also to another disk, and links as they are
     if (r.status !== 0) throw new Error(r.stderr.trim());
     moved.push(f);
   };
@@ -875,6 +1022,8 @@ function putBack(m, side) {
   return moved;
 }
 
+let known; // what your own work and the checks had left in ignored places when this started
+let local; // what's in .claude/settings.local.json
 const uncommitted = (...more) => git("status", "--porcelain", "--untracked-files=normal", ...more);
 const ignored = () =>
   files("status", "--porcelain", "--untracked-files=normal", "--ignored").flatMap((line) =>
@@ -900,9 +1049,11 @@ function decisions() {
   return list.length ? `Decided for you, because the spec didn't settle it:\n${list.join("\n")}` : "";
 }
 function summary() {
-  const mark = (m) => ({ done: "✓", waiting: "·", "needs you": "?" })[m.status] ?? "✗";
-  for (const m of state.milestones)
-    console.log([`  ${mark(m)} ${m.number}  ${m.title}`, ...(m.warnings ?? [])].join("\n      ! "));
+  const mark = (m) => ({ done: "✓", waiting: "·", "needs you": "?", skipped: "–" })[m.status] ?? "✗";
+  for (const m of state.milestones) {
+    const title = `${m.title}${m.status === "skipped" ? " (not built or checked in this run)" : ""}`;
+    console.log([`  ${mark(m)} ${m.number}  ${title}`, ...(m.warnings ?? [])].join("\n      ! "));
+  }
   for (const { number, refused } of state.milestones)
     if (refused?.length)
       console.log(
@@ -938,51 +1089,96 @@ function yourSettings() {
 
 // One run at a time in this folder, whichever spec it builds: they'd share the same files. This comes first, because a
 // run that's going looks like one that was cut off, and its work like changes to clean up.
-const lock = path.join(folder, "../lock");
-const alive = (pid) => {
+// Each run puts down a file of its own before it looks for others. So when two start at the same moment, at least one
+// sees the other, and none has to take over a file that someone else may be taking over too.
+const locks = path.join(runs, "locks");
+const lock = path.join(locks, String(process.pid));
+fs.mkdirSync(locks, { recursive: true });
+fs.writeFileSync(lock, "");
+process.on("exit", () => fs.rmSync(lock, { force: true }));
+/** Whether this process is a run. After a crash, its number may be someone else's. */
+const isRun = (pid) => {
+  const { error, stdout } = quick("ps", ["-ww", "-o", "command=", "-p", pid]);
+  if (!error) return stdout.includes("build-spec");
   try {
-    return process.kill(pid, 0);
-  } catch (e) {
-    return e.code === "EPERM"; // it's there, but belongs to someone else
+    return process.kill(Number(pid), 0);
+  } catch {
+    return false;
   }
 };
-fs.mkdirSync(path.dirname(lock), { recursive: true });
-const holder = fs.existsSync(lock) && Number(fs.readFileSync(lock, "utf8"));
-if (holder && alive(holder)) stop(`Another run is going in this folder (process ${holder}).`);
-fs.writeFileSync(lock, String(process.pid));
-process.on("exit", () => fs.rmSync(lock, { force: true }));
+for (const pid of fs.readdirSync(locks).filter((name) => name !== String(process.pid))) {
+  if (isRun(pid)) stop(`Another run is going in this folder (process ${pid}).`);
+  fs.rmSync(path.join(locks, pid), { force: true });
+}
+locked = true;
+// On a Mac, for as long as this runs. A laptop still sleeps when it's closed.
+spawn("caffeinate", ["-i", "-w", String(process.pid)], { stdio: "ignore", detached: true })
+  .on("error", () => {}) // not a Mac
+  .unref();
+end(); // what an earlier run left when nobody was there to end it
 
-if (fs.existsSync(file("state.json"))) {
-  const earlier = readJson(file("state.json"));
-  const at = earlier.milestones.find((m) => m.status !== "done");
-  if (earlier.stopped)
-    stop(
-      `An earlier run of this spec stopped${at ? ` at milestone ${at.number}` : ""}: ${earlier.stopped}\nIt can't be continued yet. To start over, delete the branch ${branch} and the folder ${folder}.${
-        fs.existsSync(file("left"))
-          ? ` First move what you need out of ${file("left")}: Git couldn't keep that.`
-          : ""
-      }`,
-    );
+// This run, when it was started before and stopped, or was cut off. Then it goes on where it was.
+const earlier = fs.existsSync(file("state.json")) ? readJson(file("state.json")) : undefined;
+used = earlier?.minutes ?? 0;
+const startOver = (what) =>
+  `${what}, delete ${git("branch", "--list", branch) ? `the branch ${branch} and ` : ""}the folder ${folder}.${
+    fs.existsSync(file("left"))
+      ? ` First move what you need out of ${file("left")}: Git couldn't keep that.`
+      : ""
+  }`;
+if (earlier?.stopped === null) {
   const titles = (milestones) => JSON.stringify(milestones.map((m) => m.title));
   if (titles(earlier.milestones) !== titles(milestones(read(spec))))
     stop(
-      `A run has built this spec, but its milestones have changed since. Put new work in a spec of its own with /interview. To build all of this one again, delete the branch ${branch} and the folder ${folder}.`,
+      `A run has built this spec, but its milestones have changed since. Put new work in a spec of its own with /interview. ${startOver("To build all of this one again")}`,
     );
   console.log(`${spec} is already built, on the branch ${branch}.`);
   process.exit(0);
 }
+if (earlier) {
+  if (!git("branch", "--list", branch))
+    stop(`The branch ${branch} is gone, so its run can't go on. ${startOver("To start over")}`);
+  if (elsewhere())
+    stop(
+      `${elsewhere()}, where the run of this spec is. Go there first: git switch ${branch}\nIf you changed the spec here, do that there too.`,
+    );
+  // Nobody has checked this work, so it may not become what the next session starts from.
+  const open = earlier.milestones.find((m) => m.open);
+  if (open) {
+    const cutOff = open.status === "building";
+    open.status = "stopped";
+    [state, known, local] = [earlier, new Set(earlier.ignored), fileNow(LOCAL)];
+    const where = putAside(open);
+    save(); // or work of yours would be put aside too, when this start is refused and you commit something
+    state = undefined;
+    if (open.open) stop(where);
+    say(`the run was ${cutOff ? "cut off" : "stopped"} at milestone ${open.number}. ${where}`);
+  }
+}
 const status = /^Status: *(\w+)/m.exec(read(spec))?.[1];
-if (status === "done") {
+const ready = earlier?.milestones.every(isBuilt); // all that's left is to say so
+if (status === "done" && !earlier) {
   console.log(`${spec} is already built: its status is done.`);
   process.exit(0);
 }
 if (!status) stop(`${spec} has no "Status:" line. /interview writes specs that can be built.`);
-if (!["approved", "building"].includes(status))
+if (!["approved", "building"].includes(status) && !(status === "done" && ready))
   stop(`${spec} isn't approved: its status is "${status}". Finish it with /interview first.`);
 const questions = openQuestions(read(spec));
 if (questions.length)
   stop(`${spec} still has open questions:\n  ${questions.join("\n  ")}\nSettle them with /interview first.`);
 const list = milestones(read(spec));
+if (flags.from > list.length)
+  usage(`--from ${flags.from}: this spec has only ${list.length} milestone${list.length > 1 ? "s" : ""}.`);
+for (const { number, title, status, to } of earlier?.milestones ?? []) {
+  if (status !== "done") continue;
+  if (list[number - 1]?.title !== title)
+    stop(
+      `Milestone ${number} was built as "${title}", and that isn't what the spec has there now. Put it back, and add new work after it. ${startOver("Or, to build everything again")}`,
+    );
+  if (tryGit(["merge-base", "--is-ancestor", to, "HEAD"]).status !== 0)
+    stop(`The work of milestone ${number} isn't on the branch ${branch} any more. It was at ${to}.`);
+}
 const approved = approvedPackages(read(spec));
 if (uncommitted()) stop(`There are uncommitted changes. Commit or remove them first:\n${uncommitted()}`);
 // Git lists these with a small letter. A reset would overwrite them without a word.
@@ -995,14 +1191,24 @@ const commands = readCommands();
 const allowed = readJson(path.join(project, ".claude/settings.json")).permissions?.allow ?? [];
 const { forbidden, ...usual } = yourSettings();
 const model = flags.model ?? usual.model;
-if (git("branch", "--list", branch))
+if (!earlier && git("branch", "--list", branch))
   stop(
     `The branch ${branch} already exists, and this script doesn't know what's on it. Rename or delete it.`,
   );
 const ask = (...args) => spawnSync(AGENT, args, { cwd: project, env, encoding: "utf8" });
 if (ask("--version").status !== 0)
   stop(`${AGENT} isn't installed, or doesn't start. See https://code.claude.com/docs/en/setup`);
-if (ask("auth", "status").status !== 0) stop(`${AGENT} isn't signed in. Run: claude auth login`);
+const signIn = ask("auth", "status");
+/** When the sign-in ends at the latest, if it says so. Claude Code says you're signed in after that too (2.1.354). */
+let signInEnds;
+try {
+  signInEnds = Date.parse(JSON.parse(signIn.stdout).loginExpiresAt);
+} catch {} // an older version, with another way of saying it
+if (signIn.status !== 0 || signInEnds <= Date.now()) stop(`${AGENT} isn't signed in. Run: claude auth login`);
+if (signInEnds - 3 * 24 * 60 * 60_000 < deadline)
+  say(
+    `warning: your sign-in may end during this run, on ${moment(signInEnds)} at the latest. To be sure, stop this and run: claude auth login`,
+  );
 
 say("checking that everything passes before the run");
 const before = failures(await runChecks("start"));
@@ -1011,54 +1217,58 @@ if (before.length)
 if (uncommitted())
   stop(`The checks change files, so nobody could tell what a session left behind:\n${uncommitted()}`);
 
-const local = fileNow(LOCAL);
-const known = new Set(ignored()); // what the checks and your own work left in ignored places
+local = fileNow(LOCAL);
+known = new Set(ignored());
 const from = git("rev-parse", "HEAD");
-const home = git("branch", "--show-current") || git("rev-parse", "--short", "HEAD");
 let failed;
-try {
-  git("switch", "--quiet", "--create", branch);
-} catch (e) {
-  if (!git("branch", "--list", branch)) throw e;
-  failed = e.message; // the branch is there: a hook of yours failed after that
-}
+if (!earlier)
+  try {
+    git("switch", "--quiet", "--create", branch);
+  } catch (e) {
+    if (!git("branch", "--list", branch)) throw e;
+    failed = e.message; // the branch is there: a hook of yours failed after that
+  }
 state = {
-  spec,
-  branch,
-  from,
-  agent: AGENT,
-  model: null,
+  ...{ spec, branch, from, agent: AGENT, model: null, ignored: [...known] },
+  ...earlier,
   stopped: "it was cut off", // what's true if nothing gets to write the real reason
-  milestones: list.map((m) => ({ ...m, status: "waiting", tries: 0 })),
+  milestones: list.map((m, i) => {
+    const was = earlier?.milestones[i];
+    if (was?.status === "done") return was;
+    const skipped = flags.from ? m.number < Number(flags.from) : was?.status === "skipped";
+    return { ...m, status: skipped ? "skipped" : "waiting", tries: was?.tries ?? 0 }; // the tries name its records
+  }),
 };
 save();
 if (failed) stop(failed);
 setStatus("building", `docs(spec): start building ${name}`);
 const total = state.milestones.length;
 for (const m of state.milestones) {
+  if (isBuilt(m)) continue;
   const at = `milestone ${m.number} of ${total}:`;
-  m.from = git("rev-parse", "HEAD");
-  const others = branches(); // before the first try: a repair may not take a branch that has moved for how it was
+  others = branches(); // before the first try: a repair may not take a branch that has moved for how it was
   let reviewed = false; // whether a reviewer saw the work as it is now
-  let stuck; // the status that ends the tries: nothing a repair could do
-  Object.assign(m, { decisions: [], refused: [], warnings: [] });
-  do {
-    const before = { head: git("rev-parse", "HEAD"), clean: !uncommitted(), checks: m.checks ?? [] };
-    Object.assign(m, { status: "building", tries: m.tries + 1 });
+  let stuck; // how it ends when there's nothing a repair could do
+  let limited = false; // whether the last session was stopped by the usage limit
+  let last = { steady: false }; // when the checks ran last, what they said, and whether nothing has changed since
+  // It's `open` for as long as its work is on the run's branch and isn't done.
+  Object.assign(m, { status: "building", open: true, repairs: 0, from: git("rev-parse", "HEAD") });
+  Object.assign(m, { checks: [], problems: [], decisions: [], refused: [], warnings: [] });
+  for (;;) {
+    const before = { head: git("rev-parse", "HEAD"), clean: !uncommitted() };
+    m.tries++;
     save();
-    const wrong = m.problems?.map((p) => short(p.split(/\n|\. All of its output: /)[0])).join("; ");
-    say(
-      wrong
-        ? `${at} repairing "${m.title}" (try ${m.tries}), because ${wrong}`
-        : `${at} building "${m.title}" (try ${m.tries})`,
-    );
+    const wrong = m.problems.map((p) => short(p.split(/\n|\. All of its output: /)[0])).join("; ");
+    const doing = limited ? "going on with" : wrong ? "repairing" : "building";
+    say(`${at} ${doing} "${m.title}" (try ${m.tries})${wrong && !limited ? `, because ${wrong}` : ""}`);
     const record = await session(m, at);
     state.model = record.model ?? state.model;
     m.refused.push(...record.refused.filter((r) => !m.refused.some((known) => known.command === r.command)));
-    stayOnBranch(others);
+    stayOnBranch();
     m.to = git("rev-parse", "HEAD");
     const changed = m.to !== before.head || !before.clean || uncommitted() !== "";
     reviewed = record.reviewed || (reviewed && !changed);
+    last.steady &&= !changed;
     // Nobody else writes in the log during a run, so whatever is new there was decided by a session.
     const [logged, log] = [fileAt(m.from, spec), fileNow(spec)].map(decisionsIn);
     m.decisions = without(
@@ -1066,32 +1276,54 @@ for (const m of state.milestones) {
       log,
       (d) => JSON.stringify(d),
     );
-    say(`${at} the session ended, checking its work`);
     const off = offLimits(m);
     const asks = record.report?.status === "needs you";
     if (off.length || asks) {
-      stuck = off.length ? "failed" : "needs you";
+      stuck = off.length
+        ? {
+            status: "failed",
+            advice: `If the milestone does need that, make the change yourself, here on the branch ${branch}, and commit it.`,
+          }
+        : {
+            status: "needs you",
+            advice: `Put your answer in the spec, here on the branch ${branch}, and commit it.`,
+          };
       m.problems = [...off, asks && question(record.report), movedBranches(others)].filter(Boolean);
       break;
     }
-    m.problems = await check(m, record, others, reviewed);
-    stayOnBranch(others); // the checks can take long
+    if (record.ended === "authentication_failed")
+      stop(`${AGENT} isn't signed in any more. Run: claude auth login\n    ${record.error}`);
+    limited = record.ended === "rate_limit";
+    if (limited) {
+      m.problems = [LIMITED, ...m.problems.filter((p) => p !== LIMITED)];
+      await untilReset(at, record.resets);
+      stayOnBranch();
+      continue; // the same try, so to speak: this doesn't use a repair
+    }
+    say(`${at} the session ended, checking its work`);
+    m.problems = await check(m, record, reviewed);
+    stayOnBranch(); // the checks can take long
     for (const [i, { name, ok }] of m.checks.entries())
-      if (!changed && ok && before.checks[i]?.ok === false)
+      if (last.steady && ok && last.checks[i].ok === false)
         m.warnings.push(
-          `${name} failed in try ${m.tries - 1} and passed in try ${m.tries}, though nothing had changed. It may fail again.`,
+          `${name} failed in try ${last.try} and passed in try ${m.tries}, though nothing had changed. It may fail again.`,
         );
-  } while (m.problems.length && m.tries <= repairs);
-  const hidden = ignored().filter((f) => !known.has(f));
+    last = { steady: true, checks: m.checks, try: m.tries };
+    if (!m.problems.length || m.repairs === repairs) break;
+    m.repairs++;
+  }
+  const hidden = ignored().filter((f) => !state.ignored.includes(f));
   const missing = hidden.filter((f) => !/(^|\/)node_modules\/$/.test(f)); // an install makes those again
   m.warnings.push(...missing.map((f) => `Git ignores ${f}, so a fresh clone won't have it.`), ...warnings(m));
-  m.status = m.problems.length ? (stuck ?? "failed") : "done";
-  save();
-  if (m.problems.length)
-    stop(
-      `It isn't done${m.tries > 1 ? ` after ${m.tries - 1} repair${m.tries > 2 ? "s" : ""}` : ""}:\n  - ${m.problems.join("\n  - ")}\n\n${setAside(m)}${stuck ? `\n\n${startOver(stuck)}` : ""}`,
-    );
+  if (m.problems.length) {
+    const after = m.repairs ? ` after ${m.repairs} repair${m.repairs > 1 ? "s" : ""}` : "";
+    stop(`It isn't done${after}:\n  - ${m.problems.join("\n  - ")}`, stuck ?? { status: "failed" });
+  }
+  m.status = "done";
+  delete m.open;
   hidden.forEach((f) => known.add(f));
+  state.ignored.push(...hidden);
+  save();
   // Only this script says that a spec is built, since a later start believes it.
   if (m.number < total) setStatus("building", `docs(spec): ${name} isn't built yet`);
   say(`${at} checks passed${m.number < total ? `, starting milestone ${m.number + 1}` : ""}`);
@@ -1099,6 +1331,11 @@ for (const m of state.milestones) {
 setStatus("done", `docs(spec): ${name} is built`);
 state.stopped = null;
 save();
-console.log(`\nDone: all ${total} milestones of ${spec}.\n`);
+const built = state.milestones.filter((m) => m.status === "done").map((m) => m.number);
+console.log(
+  built.length === total
+    ? `\nDone: all ${total} milestones of ${spec}.\n`
+    : `\nDone: milestone ${built.join(", ")} of ${total} of ${spec}, from where you said to start.\n`,
+);
 if (decisions()) console.log(`${decisions()}\n`);
 summary();
