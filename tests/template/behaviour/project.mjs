@@ -122,10 +122,15 @@ function milestones(name, dir, runs) {
   );
   return done.map((m) => {
     const before = at[m.from];
-    const log = path.join(runFolder(name, dir), `logs/m${m.number}-try${m.tries}.jsonl`);
+    // In any try: the script itself checks that a repair which changed something was reviewed again.
+    const logs = Array.from({ length: m.tries }, (_, i) => `logs/m${m.number}-try${i + 1}.jsonl`);
+    const reviewed = (log) =>
+      parse("claude", fs.readFileSync(path.join(runFolder(name, dir), log), "utf8")).subagents.includes(
+        "reviewer",
+      );
     return {
       testFirst: runs.some((r) => !r.passed && r.src === before.src && r.tests !== before.tests),
-      reviewed: parse("claude", fs.readFileSync(log, "utf8")).subagents.includes("reviewer"),
+      reviewed: logs.some(reviewed),
       passes: at[m.to].passed,
     };
   });

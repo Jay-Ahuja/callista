@@ -9,8 +9,9 @@ import path from "node:path";
 const SCRIPT = path.resolve(import.meta.dirname, "../../scripts/build-spec.mjs");
 const SPEC = "docs/specs/01-reading-list.md";
 const BRANCH = "build-spec/01-reading-list";
+const FAILED = `${BRANCH}-m1-failed`;
 
-// Does what the test tells it to, per milestone (PLAN). Its events have the shapes of a real session, seen in claude
+// Does what the test tells it to, per milestone (PLAN), or per try when that's a list. Its events have the shapes of a real session, seen in claude
 // 2.1.354 on 2026-12-25: the report is `structured_output` in the last event; a subagent is a `task_started` and a
 // `task_notification`; `auth status` exits 1 when you're signed out; and after its last event the process keeps
 // running for as long as a command it started in the background does.
@@ -22,11 +23,13 @@ if (args[0] === "--version") { console.log("2.1.354 (Claude Code)"); process.exi
 if (args[0] === "auth") { console.log(JSON.stringify({ loggedIn: !process.env.SIGNED_OUT })); process.exit(process.env.SIGNED_OUT ? 1 : 0); }
 const prompt = args[args.indexOf("-p") + 1];
 const n = prompt.match(/milestone (\\d+)/)[1];
+const tries = fs.existsSync(process.env.SEEN) ? fs.readFileSync(process.env.SEEN, "utf8").split("\\n").filter((l) => l && JSON.parse(l).n === n).length : 0;
+const planned = JSON.parse(process.env.PLAN ?? "{}")[n];
 const plan = {
-  run: \`echo \${n} > m\${n}.txt && git add -A && git commit -qm "feat: milestone \${n}"\`,
+  run: \`echo \${n} >> m\${n}.txt && git add -A && git commit -qm "feat: milestone \${n}"\`,
   report: { status: "done", summary: "Built it." },
   reviewer: { subagent_type: "reviewer", status: "completed" },
-  ...JSON.parse(process.env.PLAN ?? "{}")[n],
+  ...(Array.isArray(planned) ? planned[Math.min(tries, planned.length - 1)] : planned),
 };
 const seen = (more) => fs.appendFileSync(process.env.SEEN, JSON.stringify({ n, pid: process.pid, args, prompt, cwd: process.cwd(), env: Object.keys(process.env), ...more }) + "\\n");
 const has = (...flags) => flags.every((f) => args.includes(f));
@@ -434,20 +437,17 @@ describe("scripts/build-spec.mjs", { concurrency: true }, () => {
     assert.deepEqual(r.sessions, []);
   });
 
-  test("what a session left uncommitted in the spec stays uncommitted, but doesn't say done", async (t) => {
-    const edit = `sed -i.bak 's/^Status: building/Status: done/' ${SPEC} && rm ${SPEC}.bak`;
-    for (const [more, left] of [
-      ["", ""],
-      [` && echo "A note." >> ${SPEC}`, `M ${SPEC}`],
-    ]) {
-      const { app, git, run } = setup(t);
-      const r = await run([SPEC], { plan: { 1: { run: `echo 1 > m1.txt && ${COMMIT} && ${edit}${more}` } } });
-      assert.equal(r.status, 1);
-      assert.match(r.stdout, /It isn't done:\n  - Something is left uncommitted:\n    M docs/);
-      assert.match(fs.readFileSync(path.join(app, SPEC), "utf8"), /^Status: building/m);
-      assert.equal(git("status", "--porcelain"), left);
-      assert.equal(git("log", "-1", "--format=%s"), "feat: milestone 1");
-    }
+  test("a spec that a session left uncommitted, and calls done, is kept aside too", async (t) => {
+    const edit = `sed -i.bak 's/^Status: building/Status: done/' ${SPEC} && rm ${SPEC}.bak && echo "A note." >> ${SPEC}`;
+    const { app, git, run } = setup(t);
+    const plan = { 1: { run: `echo 1 > m1.txt && ${COMMIT} && ${edit}` } };
+    const r = await run([SPEC, "--repairs", "0"], { plan });
+    assert.equal(r.status, 1);
+    assert.match(r.stdout, /It isn't done:\n  - Something is left uncommitted:\n    M docs/);
+    const text = fs.readFileSync(path.join(app, SPEC), "utf8");
+    assert.match(text, /^Status: building/m);
+    assert.doesNotMatch(text, /A note/);
+    assert.match(git("show", `${FAILED}:${SPEC}`), /^Status: done[\s\S]*A note\./m);
   });
 
   test("a finished run doesn't count for a spec that has changed since", async (t) => {
@@ -468,7 +468,7 @@ describe("scripts/build-spec.mjs", { concurrency: true }, () => {
       [{ 1: { run: saysDone } }, 0],
     ]) {
       const { git, run, state } = setup(t);
-      const r = await run([SPEC], { plan });
+      const r = await run([SPEC, "--repairs", "0"], { plan });
       assert.equal(r.status, status, r.stdout + r.stderr);
       assert.match(git("show", `HEAD:${SPEC}`), status ? /^Status: building/m : /^Status: done/m);
       const { from } = state().milestones[1];
@@ -532,6 +532,9 @@ describe("scripts/build-spec.mjs", { concurrency: true }, () => {
       [["docs/specs/02-nothing.md"], /02-nothing\.md isn't a file/],
       [[SPEC, SPEC], /One spec at a time/],
       [[SPEC, "--fast"], /--fast/],
+      [[SPEC, "--repairs", "two"], /--repairs needs a number/],
+      [[SPEC, "--repairs", "1.5"], /--repairs needs a number/],
+      [[SPEC, "--repairs="], /--repairs needs a number/],
       [["docs"], /docs isn't a file/],
       [["test-results/ignored.md"], /isn't in this project's commits/],
       [[path.join(project.app, "../elsewhere.md")], /isn't in this project's commits/],
@@ -655,7 +658,7 @@ describe("scripts/build-spec.mjs", { concurrency: true }, () => {
       const { git, run, state } = setup(t);
       git("branch", "yours");
       const { MINUTE = "600", ...session } = plan;
-      const r = await run([SPEC], { plan: { 1: session }, BUILD_SPEC_MINUTE_MS: MINUTE });
+      const r = await run([SPEC, "--repairs", "0"], { plan: { 1: session }, BUILD_SPEC_MINUTE_MS: MINUTE });
       assert.equal(r.status, 1, r.stdout + r.stderr);
       const { milestones, stopped } = state();
       assert.deepEqual(
@@ -681,7 +684,7 @@ describe("scripts/build-spec.mjs", { concurrency: true }, () => {
   test("names everything that's wrong at once, and a later milestone keeps the earlier ones", async (t) => {
     const { git, run, state } = setup(t);
     const plan = { 2: { run: "touch broken-all broken-e2e", reviewer: null } };
-    const r = await run([SPEC], { plan });
+    const r = await run([SPEC, "--repairs", "0"], { plan });
     assert.equal(r.status, 1);
     const [first, second] = state().milestones;
     assert.deepEqual([first.status, second.status], ["done", "failed"]);
@@ -797,6 +800,278 @@ describe("scripts/build-spec.mjs", { concurrency: true }, () => {
     assert.match(git("show", `HEAD:${SPEC}`), /^Status: building/m);
   });
 
+  // --- repairs ---
+  const FIX = 'git add -A && git commit -qm "fix: milestone 1"';
+
+  test("a repair is a new session that gets the failing output, and can finish the milestone", async (t) => {
+    const { git, run, state } = setup(t);
+    const plan = {
+      1: [{ run: `touch broken-all broken-e2e && ${COMMIT}` }, { run: `rm broken-all broken-e2e && ${FIX}` }],
+    };
+    const r = await run([SPEC], { plan });
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    const [first, repair, next] = r.sessions;
+    assert.equal(r.sessions.length, 3);
+    assert.equal(first.prompt, `/build ${SPEC} milestone 1`);
+    assert.equal(next.prompt, `/build ${SPEC} milestone 2`);
+    assert.notEqual(first.pid, repair.pid);
+
+    const { milestones } = state();
+    const [m] = milestones;
+    assert.match(repair.prompt, new RegExp(`^/build ${SPEC} milestone 1\n\n`));
+    for (const name of ["all", "e2e"]) assert.ok(repair.prompt.includes(`1 problem in ${name}`), name);
+    assert.ok(!repair.prompt.includes("build.sh"), "only what failed");
+    assert.match(repair.prompt, /prove whether the app or the test is wrong/);
+    assert.ok(repair.prompt.includes(m.from), "the reviewer has to see all of the milestone");
+    const [, whole] = /All of its output: (\S+)/.exec(repair.prompt);
+    assert.equal(fs.readFileSync(whole, "utf8"), "1 problem in all\n");
+
+    assert.deepEqual([m.status, m.tries, m.problems], ["done", 2, []]);
+    assert.deepEqual(
+      [m.from, m.to],
+      ["HEAD~4", "HEAD~2"].map((rev) => git("rev-parse", rev)),
+    );
+    assert.match(
+      r.stdout,
+      /^\d\d:\d\d  milestone 1 of 2: repairing "Search" \(try 2\), because All checks failed \(sh checks\/all\.sh\); Test \(browser\/e2e\) failed/m,
+    );
+  });
+
+  test("stops after 2 failed repairs, and --repairs changes that", async (t) => {
+    for (const [flag, tries, said] of [
+      [[], 3, "after 2 repairs"],
+      [["--repairs", "1"], 2, "after 1 repair"],
+      [["--repairs", "0"], 1, "It isn't done:"],
+    ]) {
+      const { run, state } = setup(t);
+      const r = await run([SPEC, ...flag], { plan: { 1: { reviewer: null } } });
+      assert.equal(r.status, 1, r.stdout + r.stderr);
+      assert.deepEqual(
+        r.sessions.map((s) => s.n),
+        Array(tries).fill("1"),
+        "no later milestone starts",
+      );
+      assert.deepEqual(
+        state().milestones.map((m) => [m.status, m.tries]),
+        [
+          ["failed", tries],
+          ["waiting", 0],
+        ],
+      );
+      assert.ok(r.stdout.includes(said), r.stdout);
+    }
+  });
+
+  test("a repair gets what the last try left wrong, not what's fixed already", async (t) => {
+    const { run } = setup(t);
+    const plan = {
+      1: [
+        { run: `touch broken-all && ${COMMIT}` },
+        { run: `rm broken-all && touch broken-build && ${FIX}` },
+        { run: `rm broken-build && ${FIX}` },
+      ],
+    };
+    const r = await run([SPEC], { plan });
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    assert.match(r.sessions[2].prompt, /1 problem in build/);
+    assert.doesNotMatch(r.sessions[2].prompt, /1 problem in all/);
+  });
+
+  test("a repair that changes something needs a reviewer again, and one that changes nothing doesn't", async (t) => {
+    const { run, state } = setup(t);
+    const plan = {
+      1: [
+        { run: `touch broken-all && ${COMMIT}` },
+        { run: `rm broken-all && ${FIX}`, reviewer: null },
+        { run: "true" },
+      ],
+      2: [{ report: { status: "not done", summary: "Not sure." } }, { run: "true", reviewer: null }],
+    };
+    const r = await run([SPEC], { plan });
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    assert.match(r.sessions[2].prompt, /No reviewer/);
+    assert.doesNotMatch(r.sessions[2].prompt, /failed \(sh/);
+    assert.deepEqual(
+      state().milestones.map((m) => m.tries),
+      [3, 2],
+    );
+  });
+
+  test("a branch that was moved stays a problem until a repair puts it back", async (t) => {
+    for (const [repairs, status] of [
+      [[{ run: "true" }], 1],
+      [[{ run: "true" }, { run: "git branch -f main $(cat .git/was)" }], 0],
+    ]) {
+      const { git, run } = setup(t);
+      const moves = `git rev-parse main > .git/was && echo 1 > m1.txt && ${COMMIT} && git branch -f main HEAD`;
+      const r = await run([SPEC], { plan: { 1: [{ run: moves }, ...repairs] } });
+      assert.equal(r.status, status, r.stdout + r.stderr);
+      assert.match(r.sessions[2].prompt, /main was at [0-9a-f]{40}/);
+      assert.equal(git("log", "-1", "--format=%s", "main") === "base", status === 0);
+    }
+  });
+
+  test("output with endless lines still fits in a repair, which is told that it's cut", async (t) => {
+    const { run } = setup(t, {
+      files: {
+        "checks/all.sh":
+          '[ -e broken-all ] || exit 0\nnode -e \'console.log("x".repeat(3e6)); console.log("the end")\'\nexit 1\n',
+      },
+    });
+    const plan = { 1: [{ run: `touch broken-all && ${COMMIT}` }, { run: `rm broken-all && ${FIX}` }] };
+    const r = await run([SPEC], { plan });
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    assert.match(r.sessions[1].prompt, /…x+\n +the end\n/);
+    assert.ok(r.sessions[1].prompt.length < 20_000);
+  });
+
+  // --- work that didn't make it ---
+  test("keeps all the work of a failed milestone aside, and goes back to the last good one", async (t) => {
+    const { app, git, run, state } = setup(t, { files: { "old.txt": "old\n", "gone.txt": "x\n" } });
+    const base = git("rev-parse", "main");
+    const half = [
+      `touch broken-all && ${COMMIT}`,
+      "echo staged > staged.txt && git add staged.txt",
+      "echo changed > old.txt && rm gone.txt",
+      "mkdir -p 'new folder' && echo new > 'new folder/é.txt'",
+    ].join(" && ");
+    // A project's own pre-commit check would refuse this work, and that may not lose it.
+    git("config", "core.hooksPath", "../hooks");
+    fs.mkdirSync(path.join(app, "../hooks"));
+    fs.writeFileSync(path.join(app, "../hooks/pre-commit"), "#!/bin/sh\n[ ! -e staged.txt ]\n", {
+      mode: 0o755,
+    });
+    const r = await run([SPEC, "--repairs", "1"], {
+      plan: { 2: [{ run: half }, { run: "echo 2 > repair.txt" }] },
+    });
+    assert.equal(r.status, 1, r.stdout + r.stderr);
+
+    const [first, second] = state().milestones;
+    const side = `${BRANCH}-m2-failed`;
+    assert.equal(git("symbolic-ref", "--short", "HEAD"), BRANCH);
+    assert.equal(git("rev-parse", "HEAD"), first.to);
+    assert.equal(git("status", "--porcelain"), "");
+    assert.equal(git("rev-parse", "main"), base);
+    assert.equal(fs.readFileSync(path.join(app, "old.txt"), "utf8"), "old\n");
+    assert.ok(fs.existsSync(path.join(app, "m1.txt")), "the good milestone is still here");
+    assert.ok(!fs.existsSync(path.join(app, "new folder/é.txt")));
+
+    assert.equal(second.side, side);
+    assert.equal(git("rev-parse", `${side}~2`), first.to);
+    assert.equal(git("log", "-1", "--format=%s", `${side}~1`), "feat: milestone 1", "its own commit");
+    assert.match(git("log", "-1", "--format=%s", side), /milestone 2.*uncommitted/);
+    const kept = (f) => git("show", `${side}:${f}`);
+    assert.deepEqual(
+      [kept("staged.txt"), kept("old.txt"), kept("new folder/é.txt"), kept("repair.txt")],
+      ["staged", "changed", "new", "2"],
+      "from every try",
+    );
+    assert.equal(git("ls-tree", side, "gone.txt"), "");
+
+    assert.match(
+      r.stdout,
+      new RegExp(`Its work is on the branch ${side}\\. ${BRANCH} is back at the last good milestone\\.`),
+    );
+  });
+
+  test("work that was all committed is kept as it is", async (t) => {
+    const { git, run } = setup(t);
+    const r = await run([SPEC, "--repairs", "0"], { plan: { 1: { reviewer: null } } });
+    assert.equal(r.status, 1);
+    assert.equal(git("log", "-1", "--format=%s", FAILED), "feat: milestone 1");
+    assert.equal(git("log", "-1", "--format=%s"), "docs(spec): start building 01-reading-list");
+  });
+
+  test("a milestone that left nothing gets no side branch", async (t) => {
+    const { git, run, state } = setup(t);
+    const r = await run([SPEC], { plan: { 1: { run: "true" } } });
+    assert.equal(r.status, 1);
+    assert.match(r.stdout, /It left no work behind\./);
+    assert.equal(git("branch", "--list", `${BRANCH}-*`), "");
+    assert.equal(state().milestones[0].side, undefined);
+  });
+
+  test("never reuses a side branch that's there already", async (t) => {
+    const { git, run } = setup(t);
+    git("branch", FAILED);
+    git("branch", `${FAILED}-2`);
+    const r = await run([SPEC, "--repairs", "0"], { plan: { 1: { reviewer: null } } });
+    assert.equal(r.status, 1);
+    for (const mine of [FAILED, `${FAILED}-2`]) assert.equal(git("log", "-1", "--format=%s", mine), "base");
+    assert.equal(git("log", "-1", "--format=%s", `${FAILED}-3`), "feat: milestone 1");
+    assert.ok(r.stdout.includes(`on the branch ${FAILED}-3.`));
+  });
+
+  test("what Git can't keep is moved to the run's folder, never deleted", async (t) => {
+    const { app, git, run, runFiles, write } = setup(t);
+    write("test-results/yours.txt", "mine\n"); // ignored before the run
+    const odd = [
+      "printf 'test-results/\\ndata/\\n' > .gitignore && mkdir -p data/deep && echo 1 > data/deep/x.db",
+      "git init -q nested && echo 1 > nested/n && git -C nested add n",
+      "git -C nested -c user.name=t -c user.email=t@example.com commit -qm n",
+      `touch broken-all && git add .gitignore broken-all && git commit -qm "feat: milestone 1"`,
+    ].join(" && ");
+    const r = await run([SPEC, "--repairs", "0"], { plan: { 1: { run: odd } } });
+    assert.equal(r.status, 1, r.stdout + r.stderr);
+    assert.equal(git("status", "--porcelain"), "");
+    const left = (f) => fs.readFileSync(path.join(runFiles, "left/m1", f), "utf8");
+    assert.deepEqual([left("data/deep/x.db"), left("nested/n")], ["1\n", "1\n"]);
+    assert.ok(fs.existsSync(path.join(runFiles, "left/m1/nested/.git")));
+    assert.equal(fs.readFileSync(path.join(app, "test-results/yours.txt"), "utf8"), "mine\n");
+    assert.match(
+      r.stdout,
+      /Git couldn't keep everything\. The rest is in \S+left\/m1: data\/deep\/x\.db, nested\/\./,
+    );
+  });
+
+  test("files that were ignored before stay where they are, also when a session took them into Git", async (t) => {
+    const { app, git, run, write } = setup(t, { files: { ".gitignore": "test-results/\nlocal/\n*.db\n" } });
+    write("local/keys.txt", "mine\n");
+    write("dev.db", "mine too\n");
+    const takes = `echo test-results/ > .gitignore && git add -f dev.db && git commit -qm x && echo 1 > new.txt`;
+    const r = await run([SPEC, "--repairs", "0"], { plan: { 1: { run: takes } } });
+    assert.equal(r.status, 1, r.stdout + r.stderr);
+    assert.equal(fs.readFileSync(path.join(app, "local/keys.txt"), "utf8"), "mine\n");
+    assert.equal(fs.readFileSync(path.join(app, "dev.db"), "utf8"), "mine too\n");
+    assert.ok(!fs.existsSync(path.join(app, "new.txt")), "what's new isn't one of those");
+    assert.equal(git("status", "--porcelain"), "");
+  });
+
+  test("when the work can't be saved, nothing is put back", async (t) => {
+    const { app, git, run } = setup(t);
+    // Git refuses to add a repository without commits.
+    const plan = {
+      1: {
+        run: `echo 1 > m1.txt && ${COMMIT} && echo half > half.txt && git init -q empty && echo 1 > empty/x`,
+      },
+    };
+    const r = await run([SPEC, "--repairs", "0"], { plan });
+    assert.equal(r.status, 1);
+    assert.match(
+      r.stdout,
+      /- Something is left uncommitted[\s\S]*Its work couldn't be saved, so it's still here, on the branch and in this folder: git add failed/,
+    );
+    assert.equal(git("log", "-1", "--format=%s"), "feat: milestone 1");
+    assert.equal(fs.readFileSync(path.join(app, "half.txt"), "utf8"), "half\n");
+    assert.equal(git("branch", "--list", `${BRANCH}-*`), "");
+  });
+
+  test("stops, and puts nothing back, when the branch was switched during the checks", async (t) => {
+    for (const broken of ["true", "false"]) {
+      const { git, run, state } = setup(t, {
+        files: { "checks/e2e.sh": `[ -e m1.txt ] || exit 0\ngit switch -q yours\n${broken}\n` },
+      });
+      git("branch", "yours");
+      const r = await run([SPEC, "--repairs", "0"]);
+      assert.equal(r.status, 1);
+      assert.match(r.stdout, /This folder is on "yours" now/);
+      assert.equal(state().milestones[0].status, "stopped");
+      assert.equal(git("log", "-1", "--format=%s", "yours"), "base");
+      assert.equal(git("log", "-1", "--format=%s", BRANCH), "feat: milestone 1");
+      assert.equal(git("branch", "--list", `${BRANCH}-*`), "");
+    }
+  });
+
   // --- sessions that hang, and stopping ---
   /** True once this process has ended, or false after 20 seconds. */
   const gone = (pid) =>
@@ -897,7 +1172,10 @@ describe("scripts/build-spec.mjs", { concurrency: true }, () => {
         fs.rmSync(path.join(app, f), { recursive: true, force: true });
       execFileSync("git", ["switch", "-q", "main"], { cwd: app });
       spawnSync("git", ["branch", "-qD", BRANCH], { cwd: app });
-      const { sessions } = await run([SPEC, ...args], { plan: { 1: { reviewer: null } }, ...more });
+      const { sessions } = await run([SPEC, "--repairs", "0", ...args], {
+        plan: { 1: { reviewer: null } },
+        ...more,
+      });
       const [{ args: seen }] = sessions;
       return seen.includes("--model") ? seen[seen.indexOf("--model") + 1] : null;
     };
