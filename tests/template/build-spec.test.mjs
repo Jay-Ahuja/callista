@@ -3123,6 +3123,181 @@ describe("scripts/build-spec.mjs", { concurrency: os.availableParallelism() }, (
     );
   });
 
+  /** What a final review leaves that isn't done: its work on a branch of its own, and the branch as the milestones left it. */
+  const reviewStopped = ({ git, state }, r) => {
+    assert.equal(r.status, 1, r.stdout + r.stderr);
+    assert.match(r.stdout, /^Stopped at the final review\./m);
+    const { milestones, review } = state();
+    assert.deepEqual(
+      [milestones.map((m) => m.status), review.status, review.side, review.open],
+      [["done", "done"], "stopped", `${BRANCH}-review-failed`, undefined],
+    );
+    assert.equal(git("rev-parse", "HEAD"), milestones[1].to);
+    assert.equal(git("status", "--porcelain"), "");
+    assert.match(git("show", `HEAD:${SPEC}`), /^Status: building/m);
+    assert.match(r.stdout, /^To go on from there: node /m);
+  };
+  for (const [what, review, why] of [
+    [
+      "no reviewer finished",
+      { run: FIXES, reviewer: null },
+      /The final review isn't done:\n  - No reviewer finished in this session\.\n/,
+    ],
+    ["it ended without a report", { run: FIXES, report: null, stderr: "Overloaded" }, /without a report\. Overloaded\n/],
+    ["it took too long", { run: FIXES, hangs: true }, /stopped after 3 minutes, before it was done/],
+  ])
+    test(`a final review isn't done when ${what}, and the same command reviews again`, async (t) => {
+      const project = setup(t);
+      const { git, run, state } = project;
+      const r = await run([SPEC, "--session-minutes", "3"], { plan: { review } });
+      reviewStopped(project, r);
+      assert.match(r.stdout, why);
+      assert.equal(git("show", `${BRANCH}-review-failed:fix.txt`), "fix");
+      const again = await run([SPEC, "--session-minutes", "3"]);
+      assert.equal(again.status, 0, again.stdout + again.stderr);
+      assert.deepEqual(prompts(again), ["milestone 1", "milestone 2", "review", "review"]);
+      assert.deepEqual([state().review.status, state().review.tries], ["done", 2]);
+      assert.match(git("show", `HEAD:${SPEC}`), /^Status: done/m);
+    });
+
+  test("at a usage limit the final review waits, and goes on from the work that's there", async (t) => {
+    const { git, run, state } = setup(t);
+    const half = "echo half > half.txt && git add -A && git commit -qm half";
+    const r = await run([SPEC], { plan: { review: [{ run: half, fails: LIMIT, resetsIn: 1 }, { run: FIXES }] } });
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    const [first, second] = r.sessions.slice(2);
+    assert.deepEqual([first.n, second.n, r.sessions.length], ["review", "review", 4]);
+    assert.ok(second.at - first.at >= 1000, `it went on after ${second.at - first.at} ms`);
+    assert.match(
+      second.prompt,
+      /An earlier session started on this[\s\S]*\n  - The session was stopped by the usage limit[\s\S]*\n  - All of this work needs the reviewer subagent/,
+    );
+    assert.deepEqual([git("show", "HEAD~:half.txt"), git("show", "HEAD~:fix.txt")], ["half", "fix"]);
+    assert.deepEqual([state().review.status, state().review.tries], ["done", 2]);
+    assert.match(r.stdout, /^\d\d:\d\d  the final review: the usage limit is reached, waiting until /m);
+    assert.match(r.stdout, /^\d\d:\d\d  the final review: going on with it \(try 2\)$/m);
+  });
+
+  test("a final review at the limit that did what it may not do stops, without waiting", async (t) => {
+    const project = setup(t);
+    const plan = { review: { run: `echo {} > .claude/settings.json && ${FIXES}`, fails: LIMIT, resetsIn: 30 } };
+    const r = await project.run([SPEC], { plan });
+    reviewStopped(project, r);
+    assert.match(r.stdout, /without a report[\s\S]*\n  - It changed \.claude\/settings\.json/);
+    assert.doesNotMatch(r.stdout, /waiting until/);
+  });
+
+  test("a sign-in that ends during the final review stops the run with the command to sign in", async (t) => {
+    const project = setup(t);
+    const r = await project.run([SPEC], { plan: { review: { run: LEFT, fails: SIGN_IN } } });
+    reviewStopped(project, r);
+    assert.match(r.stdout, /^Stopped at the final review\. claude isn't signed in any more\. Run: claude auth login/m);
+    assert.equal(project.git("show", `${BRANCH}-review-failed:more.txt`), "more");
+  });
+
+  test("Ctrl+C during the final review puts its work aside, and the same command reviews again", async (t) => {
+    const project = setup(t);
+    const { git, run, sessions } = project;
+    const ended = run([SPEC], { plan: { review: { run: LEFT, hangs: true } } });
+    await until(() => sessions().some((s) => s.n === "review"));
+    ended.child.kill("SIGINT");
+    const r = await ended;
+    reviewStopped(project, r);
+    assert.match(r.stdout, /It was stopped from outside\./);
+    assert.equal(git("show", `${BRANCH}-review-failed:more.txt`), "more");
+    const again = await run();
+    assert.equal(again.status, 0, again.stdout + again.stderr);
+    assert.deepEqual(prompts(again).slice(2), ["review", "review"]);
+  });
+
+  test("a run that was cut off during the final review puts its work aside at the next start, and reviews again", async (t) => {
+    const project = setup(t);
+    const { git, run, sessions, state } = project;
+    const ended = run([SPEC], { plan: { review: { run: LEFT, hangs: true } } });
+    await until(() => sessions().some((s) => s.n === "review"));
+    ended.child.kill("SIGKILL");
+    await ended;
+    assert.equal(state().review.status, "building");
+    assert.ok(state().review.open);
+    const r = await run();
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    assert.match(
+      r.stdout,
+      new RegExp(`cut off at the final review\\. Its work is on the branch ${BRANCH}-review-failed\\.`),
+    );
+    assert.equal(git("show", `${BRANCH}-review-failed:more.txt`), "more");
+    assert.deepEqual(prompts(r).slice(2), ["review", "review"]);
+    assert.equal(state().review.status, "done");
+  });
+
+  test("a milestone that's built after the final review has all of the branch reviewed again", async (t) => {
+    // The last commit fails, so the run stops after its review.
+    const hook = `#!/bin/sh\ngit show ":${SPEC}" | grep -q "^Status: done" || exit 0\necho "no way" >&2\nexit 1\n`;
+    const { git, run, state, write } = setup(t, { files: { "hooks/pre-commit": hook } });
+    fs.chmodSync(path.join(git("rev-parse", "--show-toplevel"), "hooks/pre-commit"), 0o755);
+    git("commit", "-qam", "hook");
+    git("config", "core.hooksPath", "hooks");
+    const r = await run();
+    assert.equal(r.status, 1, r.stdout + r.stderr);
+    assert.equal(state().review.status, "done");
+    write(SPEC, spec({ status: "building", rows: "| 1 | Search | | | |\n| 2 | Mark a book as read | | | |\n| 3 | Rate | | | |" }));
+    git("commit", "-qam", "one more");
+    git("config", "--unset", "core.hooksPath");
+    const again = await run();
+    assert.equal(again.status, 0, again.stdout + again.stderr);
+    assert.deepEqual(prompts(again), ["milestone 1", "milestone 2", "review", "milestone 3", "review"]);
+  });
+
+  for (const [what, fixes, why] of [
+    ["break a check", `touch broken-all && ${FIXES}`, /^All checks failed \(sh checks\/all\.sh\)[\s\S]*1 problem in all/],
+    [
+      "change what checks the work",
+      `echo {} > .claude/settings.json && ${FIXES}`,
+      /^It changed \.claude\/settings\.json\. A session may not change/,
+    ],
+    ["move another branch", `${FIXES} && git branch -f main HEAD`, /^The session moved or deleted[\s\S]*main was at/],
+    ["aren't committed", "echo fix > fix.txt", /^The session made no commits here\.$/],
+  ])
+    test(`when the final fixes ${what}, the branch goes back to before them, and the spec is built`, async (t) => {
+      const { app, git, run, state } = setup(t);
+      const r = await run([SPEC], { plan: reviewing({}, { run: fixes }) });
+      assert.equal(r.status, 0, r.stdout + r.stderr);
+      const { milestones, review } = state();
+      assert.equal(review.status, "undone");
+      assert.match(review.problems[0], why);
+      assert.equal(review.side, `${BRANCH}-review-failed`);
+      assert.equal(git("rev-parse", "HEAD~"), milestones[1].to, "without the fixes, and then it says that it's built");
+      assert.match(git("show", `HEAD:${SPEC}`), /^Status: done/m);
+      assert.equal(git("status", "--porcelain"), "");
+      assert.ok(!fs.existsSync(path.join(app, "fix.txt")));
+      assert.equal(git("show", `${BRANCH}-review-failed:fix.txt`), "fix");
+      assert.deepEqual(review.findings, FINDINGS, "what it said is kept");
+      assert.match(
+        r.stdout,
+        /\nDone: all 2 milestones of \S+\n\nThe fixes of the final review were undone, because:\n  - [^\n]+[\s\S]*\n\nIts work is on the branch build-spec\/01-reading-list-review-failed\. /,
+      );
+      assert.match(r.stdout, /\n  ✗    Final review: its fixes were undone, so all 3 findings are left\n/);
+      assert.match(r.stdout, /^\d\d:\d\d  the final review: its fixes were undone$/m);
+    });
+
+  test("final fixes that can't be put aside stop the run, and are still here", async (t) => {
+    const { app, git, run, state } = setup(t);
+    // Git refuses to add a repository without commits.
+    const fixes = `touch broken-all && ${FIXES} && git init -q empty && echo 1 > empty/x`;
+    const r = await run([SPEC], { plan: reviewing({}, { run: fixes }) });
+    assert.equal(r.status, 1, r.stdout + r.stderr);
+    assert.match(
+      r.stdout,
+      /^Stopped at the final review\. The fixes of the final review can't be kept:\n  - All checks failed[\s\S]*Its work couldn't be saved, so it's still here, on the branch and in this folder: git add failed/m,
+    );
+    assert.equal(git("log", "-1", "--format=%s"), "fix: what the final review found");
+    assert.match(git("show", `HEAD:${SPEC}`), /^Status: building/m, "it isn't built with fixes that fail");
+    assert.equal(git("branch", "--list", `${BRANCH}-*`), "");
+    assert.equal(state().review.status, "stopped");
+    assert.ok(state().review.open, "the next start puts it aside first");
+    assert.ok(fs.existsSync(path.join(app, "fix.txt")));
+  });
+
   test("what a milestone left is what its last review found", async (t) => {
     // Fails once, when it checks try 1. The repair changes nothing, so the review of try 1 still holds.
     const flaky =
