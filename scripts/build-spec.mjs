@@ -20,6 +20,7 @@ import { createHash } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
 import { parseArgs, stripVTControlCharacters } from "node:util";
 
 const MINUTE = Number(process.env.BUILD_SPEC_MINUTE_MS ?? 60_000); // the tests make it shorter
@@ -54,9 +55,12 @@ function stop(why, { status = "stopped", advice } = {}) {
     console.error(`Not started. ${why}`);
     process.exit(1);
   }
-  const at = state.milestones.find((m) => !isBuilt(m)) ?? (isReviewed(state.review) ? undefined : state.review);
+  const at = stoppedAt();
   const unfinished = at?.status === "building";
-  if (unfinished) at.status = status;
+  if (unfinished) {
+    at.status = status;
+    keepScreenshots(at);
+  }
   const aside = unfinished && putAside(at);
   const moved = unfinished && status === "stopped" && movedBranches(others); // else it's in `why`
   state.stopped = [why, aside, moved, advice].filter(Boolean).join("\n\n");
@@ -66,6 +70,7 @@ function stop(why, { status = "stopped", advice } = {}) {
   console.log(`\nStopped${where}.${decided ? `\n\n${decided}\n\n` : " "}${state.stopped}\n`);
   summary();
   console.log(`To go on from there: ${elsewhere() ? `git switch ${branch} && ` : ""}${again}`);
+  console.log(reported());
   process.exit(1);
 }
 /** Whether a milestone is behind us. You said so yourself of the ones that --from skipped. */
@@ -616,6 +621,13 @@ function readRecord(log) {
     if (e.type === "result") {
       [record.report, record.error] = [e.structured_output, e.result];
       record.ended = e.is_error ? failure : undefined;
+      const u = e.usage ?? {}; // what it used so far, as it says (seen in 2.1.358)
+      record.used = {
+        minutes: (e.duration_ms ?? 0) / 60_000,
+        in: (u.input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0) + (u.cache_read_input_tokens ?? 0),
+        out: u.output_tokens ?? 0,
+        cost: e.total_cost_usd ?? 0,
+      };
       for (const d of e.permission_denials ?? []) denied.set(d.tool_use_id, d);
     }
     if (e.type === "assistant") failure = e.error;
@@ -1140,8 +1152,8 @@ const tookIgnored = (from, to, what) => {
 };
 /** What sessions decided themselves. This comes first: it's what you're most likely to disagree with. */
 function decisions() {
-  const list = state.milestones.flatMap((m) =>
-    (m.decisions ?? []).map((d) => `  - Milestone ${m.number}: ${quote(`${d.question} ${d.decision}`)}`),
+  const list = [...state.milestones, state.review ?? {}].flatMap((m) =>
+    (m.decisions ?? []).map((d) => `  - ${who(m)}: ${quote(`${d.question} ${d.decision}`)}`),
   );
   return list.length ? `Decided for you, because the spec didn't settle it:\n${list.join("\n")}` : "";
 }
@@ -1180,8 +1192,223 @@ function summary() {
   console.log(`\nBranch: ${branch}\nSessions and check output: ${file("logs")}`);
 }
 
+const SHOTS = "test-results/screenshots"; // where /build saves them for the reviewer (docs/reference/*/screens.mjs)
+let shots = new Map(); // the screenshots that were there when the milestone began
+/** The screenshots that are there now, each with when it was written. */
+function screenshots() {
+  const folder = path.join(project, SHOTS);
+  const names = fs.existsSync(folder) ? fs.readdirSync(folder, { recursive: true }) : [];
+  return new Map(
+    names.flatMap((f) => {
+      const is = fs.lstatSync(path.join(folder, f)); // not what a link points to: that may be anywhere
+      return is.isFile() && /\.(png|jpe?g|gif|webp)$/i.test(f) ? [[f.split(path.sep).join("/"), `${is.mtimeMs} ${is.size}`]] : [];
+    }),
+  );
+}
+/** Keeps a copy of the screenshots that the milestone took: the next one may take them again. */
+function keepScreenshots(m) {
+  try {
+    const taken = [...screenshots()].filter(([f, when]) => shots.get(f) !== when).map(([f]) => f);
+    const to = file("screenshots", tag(m));
+    fs.rmSync(to, { recursive: true, force: true }); // of an earlier start, which built it too
+    for (const f of taken) {
+      fs.mkdirSync(path.dirname(path.join(to, f)), { recursive: true });
+      fs.copyFileSync(path.join(project, SHOTS, f), path.join(to, f));
+    }
+    m.screenshots = taken.sort();
+  } catch (e) {
+    m.warnings.push(`Its screenshots couldn't be kept: ${e.message}`);
+  }
+}
+
+// --- the report: one page, which works offline, on a phone, in light and dark ---
+/** Text for the page. Whatever an agent wrote is shown, and never runs. */
+const html = (text) =>
+  stripVTControlCharacters(String(text ?? ""))
+    .replace(/[^\P{Cc}\t\n]/gu, "")
+    .replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+const bullets = (items) => (items.length ? `<ul>${items.map((item) => `<li>${item}</li>`).join("")}</ul>` : "");
+const sign = (ok) => `<span class="${ok ? "ok" : "bad"}" aria-hidden="true">${ok ? "✓" : "✗"}</span>`;
+const who = (m) => (m.number ? `Milestone ${m.number}` : "Final review");
+const count = new Intl.NumberFormat("en", { notation: "compact", maximumFractionDigits: 1 });
+/** Where the run is: the first milestone that isn't built, or the final review. Nowhere when all of it is behind us. */
+const stoppedAt = () =>
+  state.milestones.find((m) => !isBuilt(m)) ?? (isReviewed(state.review) ? undefined : state.review);
+
+/** What the report says first: how it ended, in one sentence. */
+function result() {
+  const r = state.review;
+  if (state.stopped === null) {
+    const [built, total] = [state.milestones.filter((m) => m.status === "done").length, state.milestones.length];
+    const fixed = r.status === "done" ? r.findings.filter((f) => f.fixed).length : 0;
+    const n = r.findings.length;
+    const review =
+      r.status === "undone"
+        ? "the fixes of the final review were undone"
+        : n
+          ? `the final review found ${n} thing${n > 1 ? "s" : ""} and fixed ${fixed || "none"}`
+          : "the final review found nothing";
+    const which = built === total ? `All ${total} milestones` : `${built} of the ${total} milestones`;
+    return `${which} of ${spec} ${built > 1 ? "are" : "is"} built and checked, on the branch ${branch}, and ${review}.`;
+  }
+  const at = stoppedAt();
+  const why = { failed: "it isn't done", "needs you": "it needs a decision from you" }[at?.status];
+  return `Stopped${at ? ` at ${label(at)}` : ""}: ${why ?? "the run was stopped"}.`;
+}
+/** A milestone, or the final review: how it went, its checks, warnings, findings left, what was refused, screenshots. */
+function entry(m) {
+  const tries = `${m.tries} ${m.tries === 1 ? "try" : "tries"}`;
+  const how = {
+    done: m.number ? `Built and checked, in ${tries}.` : `Reviewed${m.checks.length ? ", fixed and checked again" : ""}.`,
+    undone: "Reviewed, but its fixes were undone.",
+    waiting: "Not started.",
+    skipped: "Not built or checked in this run: you said that it was built.",
+    "needs you": "It needs a decision from you.",
+    failed: `Not done, after ${tries}.`,
+  }[m.status] ?? "Stopped before it was done.";
+  const left = m.number
+    ? m.findings ?? []
+    : m.findings.filter((f) => !f.fixed || m.status !== "done").map((f) => `${f.severity}: ${f.finding}${f.why ? ` (${f.why})` : ""}`);
+  const fixed = m.number || m.status !== "done" ? [] : m.findings.filter((f) => f.fixed).map((f) => `${f.severity}: ${f.finding}`);
+  const check = (c) =>
+    c.command
+      ? `${sign(c.ok)} <strong>${html(c.name)}</strong>: ${c.ok ? "passed" : c.late ? `stopped after ${CHECK_MINUTES} minutes` : "failed"}, <code>${html(c.command)}</code>${c.ok ? "" : `. All of its output: <code>${html(c.out)}</code>`}`
+      : `<span aria-hidden="true">–</span> <strong>${html(c.name)}</strong>: this project has none`;
+  const refused = ({ command, lines, why }) =>
+    `<code>${html(command)}</code>${lines.length ? `<br>The line for "allow" in .claude/settings.json: ${lines.map((l) => `<code>${html(JSON.stringify(l))}</code>`).join(", ")}` : ""}${why ? `<br>${html(why)}` : ""}`;
+  const shot = (f) => {
+    const src = ["screenshots", tag(m), ...f.split("/")].map(encodeURIComponent).join("/");
+    const [, page, width] = /^(.*?)(?:-(\d+))?\.\w+$/.exec(f);
+    const alt = `${who(m)}: ${page}${width ? ` at ${width} pixels wide` : ""}`;
+    return `<figure><a href="${html(src)}"><img src="${html(src)}" alt="${html(alt)}" loading="lazy"></a><figcaption>${html(f)}</figcaption></figure>`;
+  };
+  const problems = (m.problems ?? []).map((p) => `<pre>${html(p)}</pre>`).join("");
+  const wrong =
+    m.status === "undone"
+      ? `<p>Its fixes were undone, because:</p>${problems}<p>${html(m.aside)}</p>`
+      : isBuilt(m) || m.status === "waiting"
+        ? ""
+        : problems;
+  return [
+    `<h3 id="${tag(m)}">${html(m.number ? `${m.number}. ${m.title}` : m.title)}</h3>`,
+    `<p class="${m.status === "done" ? "ok" : isBuilt(m) || m.status === "waiting" ? "" : "bad"}">${html(how)}</p>`,
+    m.summary ? `<p>${html(m.summary)}</p>` : "",
+    wrong && `<h4>What's wrong</h4>${wrong}`,
+    m.checks?.length ? `<h4>Checks</h4>${bullets(m.checks.map(check))}` : "",
+    m.warnings?.length ? `<h4>Warnings</h4>${bullets(m.warnings.map(html))}` : "",
+    fixed.length ? `<h4>Fixed</h4>${bullets(fixed.map(html))}` : "",
+    left.length ? `<h4>Findings left</h4>${bullets(left.map(html))}` : "",
+    m.refused?.length ? `<h4>Refused</h4>${bullets(m.refused.map(refused))}` : "",
+    m.screenshots?.length ? `<h4>Screenshots</h4><div class="shots">${m.screenshots.map(shot).join("")}</div>` : "",
+  ].join("\n");
+}
+/** What each session used, as the agent says in its record. */
+function spending(all) {
+  const rows = all.flatMap((m) =>
+    Array.from({ length: m.tries ?? 0 }, (_, i) => {
+      const log = file("logs", `${tag(m)}-try${i + 1}.jsonl`);
+      return { session: `${who(m)}, try ${i + 1}`, used: fs.existsSync(log) ? readRecord(log).used : undefined };
+    }),
+  );
+  const sum = (key) => rows.reduce((total, { used }) => total + (used?.[key] ?? 0), 0);
+  const cells = ({ minutes, in: tokensIn, out, cost }) =>
+    [`${Math.round(minutes * 10) / 10} min`, count.format(tokensIn), count.format(out), `$${cost.toFixed(2)}`]
+      .map((cell) => `<td>${cell}</td>`)
+      .join("");
+  const row = ({ session, used }) =>
+    `<tr><td>${html(session)}</td>${used ? cells(used) : '<td colspan="4">Not known: it ended before it said so.</td>'}</tr>`;
+  const total = { minutes: sum("minutes"), in: sum("in"), out: sum("out"), cost: sum("cost") };
+  return `<p>Model: <code>${html(state.model ?? "not known")}</code>. ${state.stopped === null ? `The run took ${state.minutes} minutes` : `The run has taken ${state.minutes} minutes so far`}. What each session used, as ${AGENT} says it did:</p>
+<div class="table"><table>
+<tr><th scope="col">Session</th><th scope="col">Time</th><th scope="col">Tokens in</th><th scope="col">Tokens out</th><th scope="col">Cost</th></tr>
+${rows.map(row).join("\n")}
+<tr><td>All of it</td>${cells(total)}</tr>
+</table></div>`;
+}
+/** The commands to go on, and to look at what the run did. */
+function commandsToRun(all) {
+  const go = state.stopped === null ? [] : [["To go on from where it stopped:", `${elsewhere() ? `git switch ${branch} && ` : ""}${again}`]];
+  return [
+    ...go,
+    ["What the run committed:", `git log --oneline ${state.from}..${branch}`],
+    ["And every change in it:", `git diff ${state.from} ${branch}`],
+    ...all.flatMap((m) => (m.side ? [[`The work of ${label(m)} that was put aside:`, `git log --oneline ${m.from}..${m.side}`]] : [])),
+  ]
+    .map(([what, command]) => `<p>${html(what)}</p><pre><code>${html(command)}</code></pre>`)
+    .join("\n");
+}
+/** Writes the page, in one step like state.json. */
+function writeReport() {
+  const all = [...state.milestones, ...(state.review && state.review.status !== "waiting" ? [state.review] : [])];
+  const decided = all.flatMap((m) => (m.decisions ?? []).map((d) => html(`${who(m)}: ${d.question} ${d.decision}`)));
+  const page = `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src 'self' file: data:">
+<title>${html(name)}: what build-spec did</title>
+<style>
+:root { color-scheme: light dark; --bg: #fbfbfa; --fg: #1f2328; --muted: #59636e; --line: #d1d9e0; --panel: #f2f3f5; --ok: #1a7f37; --bad: #cf222e; --link: #0969da; }
+@media (prefers-color-scheme: dark) { :root { --bg: #0d1117; --fg: #e6edf3; --muted: #9198a1; --line: #3d444d; --panel: #161b22; --ok: #3fb950; --bad: #ff7b72; --link: #58a6ff; } }
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--fg); font: 16px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+main { max-width: 52rem; margin: 0 auto; padding: 1.5rem 1rem 3rem; }
+h1 { font-size: 1.6rem; line-height: 1.25; margin: 0 0 .5rem; overflow-wrap: anywhere; }
+h2 { font-size: 1.25rem; margin: 2.25rem 0 .75rem; padding-bottom: .25rem; border-bottom: 1px solid var(--line); }
+h3 { font-size: 1.1rem; margin: 1.75rem 0 .25rem; }
+h4 { font-size: .95rem; margin: 1rem 0 .25rem; color: var(--muted); }
+p { margin: .5rem 0; }
+.result { font-size: 1.1rem; }
+.ok { color: var(--ok); } .bad { color: var(--bad); }
+pre, code { font: .875rem/1.45 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; overflow-wrap: anywhere; }
+pre { background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: .6rem .75rem; margin: .5rem 0; white-space: pre-wrap; }
+ul { padding-left: 1.25rem; margin: .25rem 0; } li { margin: .25rem 0; overflow-wrap: anywhere; }
+a { color: var(--link); }
+.shots { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 14rem), 1fr)); gap: .75rem; margin-top: .5rem; }
+figure { margin: 0; } img { display: block; max-width: 100%; max-height: 24rem; width: auto; height: auto; border: 1px solid var(--line); border-radius: 4px; }
+figcaption { font-size: .8rem; color: var(--muted); overflow-wrap: anywhere; }
+.table { overflow-x: auto; } table { border-collapse: collapse; width: 100%; font-size: .9rem; }
+th, td { text-align: left; vertical-align: top; padding: .35rem .4rem; border-bottom: 1px solid var(--line); white-space: nowrap; }
+th, td:first-child { white-space: normal; }
+tr:last-child td { font-weight: 600; border-bottom: 0; }
+footer { margin-top: 3rem; font-size: .85rem; color: var(--muted); overflow-wrap: anywhere; }
+</style>
+</head>
+<body>
+<main>
+<h1>${html(name)}</h1>
+<p class="result">${html(result())}</p>
+<h2>Decided for you</h2>
+${decided.length ? `<p>The spec didn't settle these, so a session chose. Each is in the spec's Decision log.</p>${bullets(decided)}` : "<p>Nothing: the spec settled it all.</p>"}
+${state.stopped === null ? "" : `<h2>Why it stopped</h2>\n<pre>${html(state.stopped)}</pre>`}
+<h2>Milestones</h2>
+${all.map(entry).join("\n")}
+<h2>Model and use</h2>
+${spending(all)}
+<h2>Commands</h2>
+${commandsToRun(all)}
+<footer>Written by ${html(script)} on ${html(moment(Date.now()))}. The run's own files are in <code>${html(folder)}</code>.</footer>
+</main>
+</body>
+</html>
+`;
+  fs.writeFileSync(file("report.html.new"), page);
+  fs.renameSync(file("report.html.new"), file("report.html"));
+}
+/** Writes the report, and says where it is. Nothing in it may keep the run from ending. */
+function reported() {
+  try {
+    writeReport();
+    return `Report: ${pathToFileURL(file("report.html")).href}`;
+  } catch (e) {
+    return `The report couldn't be written: ${e.message}`;
+  }
+}
+
 /** Where a milestone begins, and the final review: from how things are now. */
 function begin(m) {
+  shots = screenshots();
   others = branches(); // before the first try: a repair may not take a branch that has moved for how it was
   // It's `open` for as long as its work is on the run's branch and isn't done. That has what a next start needs to know
   // when this one is cut off: how things were before the work began.
@@ -1266,6 +1493,7 @@ async function finalReview() {
     stayOnBranch();
   }
   const hidden = warn(r);
+  keepScreenshots(r);
   if (r.problems.length) {
     const aside = putAside(r);
     if (r.open) {
@@ -1350,6 +1578,7 @@ if (earlier?.stopped === null) {
       `A run has built this spec, but its milestones have changed since. Put new work in a spec of its own with /interview. ${startOver("To build all of this one again")}`,
     );
   console.log(`${spec} is already built, on the branch ${branch}.`);
+  if (fs.existsSync(file("report.html"))) console.log(`Report: ${pathToFileURL(file("report.html")).href}`);
   process.exit(0);
 }
 if (earlier) {
@@ -1537,6 +1766,7 @@ for (const m of state.milestones) {
     const after = m.repairs ? ` after ${m.repairs} repair${m.repairs > 1 ? "s" : ""}` : "";
     stop(`It isn't done${after}:\n  - ${m.problems.join("\n  - ")}`, stuck ?? { status: "failed" });
   }
+  keepScreenshots(m);
   m.status = "done";
   close(m, hidden);
   if (state.review) state.review.status = "waiting"; // it has to see this one too
@@ -1561,3 +1791,4 @@ if (state.review.status === "undone")
   );
 if (decisions()) console.log(`${decisions()}\n`);
 summary();
+console.log(`\n${reported()}`);

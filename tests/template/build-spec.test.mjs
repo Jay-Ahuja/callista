@@ -5,6 +5,7 @@ import { execFileSync, spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
 
 const SCRIPT = path.resolve(import.meta.dirname, "../../scripts/build-spec.mjs");
 const SPEC = "docs/specs/01-reading-list.md";
@@ -1773,7 +1774,7 @@ describe("scripts/build-spec.mjs", { concurrency: os.availableParallelism() }, (
     assert.equal((await run()).status, 0);
     assert.equal(fs.readFileSync(same, "utf8"), before);
     assert.equal(state().stopped, null);
-    assert.deepEqual(fs.readdirSync(runFiles).sort(), ["logs", "state.json"]);
+    assert.deepEqual(fs.readdirSync(runFiles).sort(), ["logs", "report.html", "state.json"], "and nothing half-written");
   });
 
   test("a run that was cut off at the very end only has to say that it's done", async (t) => {
@@ -3259,7 +3260,8 @@ describe("scripts/build-spec.mjs", { concurrency: os.availableParallelism() }, (
     ["aren't committed", "echo fix > fix.txt", /^The session made no commits here\.$/],
   ])
     test(`when the final fixes ${what}, the branch goes back to before them, and the spec is built`, async (t) => {
-      const { app, git, run, state } = setup(t);
+      const project = setup(t);
+      const { app, git, run, state } = project;
       const r = await run([SPEC], { plan: reviewing({}, { run: fixes }) });
       assert.equal(r.status, 0, r.stdout + r.stderr);
       const { milestones, review } = state();
@@ -3278,6 +3280,11 @@ describe("scripts/build-spec.mjs", { concurrency: os.availableParallelism() }, (
       );
       assert.match(r.stdout, /\n  ✗    Final review: its fixes were undone, so all 3 findings are left\n/);
       assert.match(r.stdout, /^\d\d:\d\d  the final review: its fixes were undone$/m);
+      const page = part(reportOf(project), "Final review");
+      assert.match(page, /Its fixes were undone, because:/);
+      assert.ok(page.includes(`${BRANCH}-review-failed`));
+      for (const { finding } of FINDINGS) assert.ok(page.includes(finding), finding);
+      assert.doesNotMatch(page, /<h4>Fixed<\/h4>/, "nothing it fixed was kept");
     });
 
   test("final fixes that can't be put aside stop the run, and are still here", async (t) => {
@@ -3314,6 +3321,172 @@ describe("scripts/build-spec.mjs", { concurrency: os.availableParallelism() }, (
       assert.deepEqual(state().milestones[0].findings, left);
       assert.equal(r.sessions.at(-1).prompt.includes("An old one."), left.length > 0);
     }
+  });
+
+  // --- the report ---
+  const reportOf = ({ runFiles }) => fs.readFileSync(path.join(runFiles, "report.html"), "utf8");
+  /** What a reader sees of some HTML text. */
+  const unescaped = (text) =>
+    text.replace(/&(quot|#39|lt|gt|amp);/g, (_, e) => ({ quot: '"', "#39": "'", lt: "<", gt: ">", amp: "&" })[e]);
+  const headings = (page) =>
+    [...page.matchAll(/<h([1-4])\b[^>]*>([\s\S]*?)<\/h\1>/g)].map(
+      ([, level, text]) => `${level} ${text.replace(/<[^>]+>/g, "").replace(/\s+/g, " ").trim()}`,
+    );
+  /** The part of the report under a heading, up to the next one that's as high. */
+  const part = (page, heading) => {
+    const start = page.search(new RegExp(`<h([2-4])\\b[^>]*>(<[^>]+>|\\s)*${heading}`));
+    assert.ok(start >= 0, `no heading ${heading}`);
+    const level = page[start + 2];
+    const end = page.slice(start + 4).search(new RegExp(`<h[2-${level}]\\b`));
+    return page.slice(start, end < 0 ? undefined : start + 4 + end);
+  };
+  const STOPS = {
+    failed: { plan: { 1: { reviewer: null } }, first: /^Stopped at milestone 1, "Search": it isn't done\.$/ },
+    "needs you": {
+      plan: { 1: { report: { status: "needs you", summary: "x", question: "Which?" } } },
+      first: /^Stopped at milestone 1, "Search": it needs a decision from you\.$/,
+    },
+    stopped: { plan: { 1: { run: LEFT, hangs: true } }, first: /^Stopped at milestone 1, "Search": the run was stopped\.$/ },
+    done: { plan: reviewing(), first: /^All 2 milestones of docs\/specs\/01-reading-list\.md are built and checked, on the branch build-spec\/01-reading-list, and the final review found 3 things and fixed none\.$/ },
+  };
+  for (const [ending, { plan, first }] of Object.entries(STOPS))
+    test(`the report is written when the run is ${ending}, with its parts in order`, async (t) => {
+      const project = setup(t);
+      const ended = project.run([SPEC, "--repairs", "0"], { plan });
+      if (ending === "stopped") {
+        await until(() => project.sessions().length);
+        ended.child.kill("SIGINT");
+      }
+      const r = await ended;
+      assert.equal(r.status, ending === "done" ? 0 : 1, r.stdout + r.stderr);
+      const page = reportOf(project);
+      assert.match(page, /^<!doctype html>\n<html lang="en">/);
+      assert.match(page, /<meta name="viewport" content="width=device-width, initial-scale=1">/);
+      assert.match(page, /@media \(prefers-color-scheme: dark\)/);
+      assert.doesNotMatch(page, /\b(src|href)="(https?:)?\/\//, "it works offline");
+      const result = /<h1>[^<]*<\/h1>\s*<p class="result">([^<]*)<\/p>/.exec(page)?.[1];
+      assert.match(unescaped(result), first);
+      const h2 = headings(page).filter((h) => h.startsWith("2 "));
+      assert.deepEqual(
+        h2,
+        [
+          "2 Decided for you",
+          ...(ending === "done" ? [] : ["2 Why it stopped"]),
+          "2 Milestones",
+          "2 Model and use",
+          "2 Commands",
+        ],
+      );
+      assert.deepEqual(
+        headings(page).filter((h) => h.startsWith("3 ")),
+        ["3 1. Search", "3 2. Mark a book as read", ...(ending === "done" ? ["3 Final review"] : [])],
+      );
+      const commands = part(page, "Commands");
+      if (ending === "done") assert.match(commands, /git log --oneline [0-9a-f]{40}\.\.build-spec\/01-reading-list/);
+      else {
+        assert.ok(commands.includes(`node ${SCRIPT} ${SPEC} --repairs 0`), commands);
+        assert.match(part(page, "Why it stopped"), /<pre>[^<]+<\/pre>/);
+      }
+      const link = /^Report: (file:\/\/\S+)$/m.exec(r.stdout)?.[1];
+      assert.equal(link && new URL(link).pathname, path.join(project.runFiles, "report.html"));
+    });
+
+  test("nothing an agent wrote can run in the report", async (t) => {
+    const project = setup(t);
+    const evil = '<script>alert(1)</script><img src=x onerror="alert(2)">\u001b[2J';
+    const plan = {
+      1: {
+        run: `${decide(`| 2 | ${evil.replace("\u001b", "")} | Yes. | agent (unattended) |`)} && ${COMMIT}`,
+        report: { status: "done", summary: "x", findings: [evil] },
+        refused: [{ input: { command: `echo '${evil}'` }, why: `echo '${evil}'` }],
+      },
+      review: { report: { summary: evil, findings: [{ severity: "nit", finding: evil, fixed: false, why: evil }] } },
+    };
+    const r = await project.run([SPEC], { plan });
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    const page = reportOf(project);
+    assert.ok(page.includes("&lt;script&gt;alert(1)&lt;/script&gt;&lt;img src=x onerror=&quot;alert(2)&quot;&gt;"));
+    assert.doesNotMatch(page, /<script|<img src=x|onerror="/);
+    assert.doesNotMatch(page, /[\u0000-\u0008\u000b-\u001f]/, "no control characters");
+    assert.match(page, /<meta http-equiv="Content-Security-Policy" content="default-src 'none'; /, "and nothing would run if it could");
+    for (const where of ["Decided for you", "1. Search", "Final review"])
+      assert.ok(part(page, where).includes("&lt;script&gt;"), where);
+  });
+
+  test("the report has each milestone's checks, warnings, findings left and screenshots, which the next one can't overwrite", async (t) => {
+    const project = setup(t, {
+      files: { "tests/app.test.ts": js('test("adds", () => {});'), "test-results/screenshots/old-390.png": "old" },
+      commands: { Build: "none" },
+    });
+    const { run, runFiles, state } = project;
+    const shots = "mkdir -p test-results/screenshots && cd test-results/screenshots";
+    const plan = {
+      1: {
+        run: `(${shots} && printf one > list-390.png && printf x > notes.txt) && echo 1 > m1.txt && ${COMMIT}`,
+        report: { status: "done", summary: "x", findings: ["Should-fix: the list flickers."] },
+      },
+      2: { run: `(${shots} && printf second > list-390.png && mkdir -p forms && printf form > forms/new-1280.png) && git rm -q tests/app.test.ts && echo 2 > m2.txt && git add -A && git commit -qm two` },
+    };
+    const r = await run([SPEC], { plan });
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    const [one, two] = state().milestones;
+    assert.deepEqual([one.screenshots, two.screenshots], [["list-390.png"], ["forms/new-1280.png", "list-390.png"]]);
+    const kept = (f) => fs.readFileSync(path.join(runFiles, "screenshots", f), "utf8");
+    assert.deepEqual([kept("m1/list-390.png"), kept("m2/list-390.png"), kept("m2/forms/new-1280.png")], ["one", "second", "form"]);
+    assert.ok(!fs.existsSync(path.join(runFiles, "screenshots/m1/old-390.png")), "it was there before the run");
+
+    const page = reportOf(project);
+    const [first, second] = [part(page, "1. Search"), part(page, "2. Mark a book as read")];
+    assert.match(first, /<img src="screenshots\/m1\/list-390\.png" alt="Milestone 1: list at 390 pixels wide"/);
+    assert.doesNotMatch(first, /m2\//);
+    assert.match(second, /<img src="screenshots\/m2\/forms\/new-1280\.png" alt="Milestone 2: forms\/new at 1280 pixels wide"/);
+    assert.match(first, /Should-fix: the list flickers\./);
+    assert.match(first, /All checks[\s\S]*sh checks\/all\.sh/);
+    assert.match(first, /Build[^<]*<\/[^>]+>[^<]*this project has none/);
+    assert.match(second, /Tests that are gone, or have another name: &quot;adds&quot;/);
+    assert.doesNotMatch(first, /Tests that are gone/);
+  });
+
+  test("the report says which model ran and what each session used", async (t) => {
+    const project = setup(t);
+    const used = { duration_ms: 125_000, num_turns: 9, total_cost_usd: 1.5, usage: { input_tokens: 1000, cache_read_input_tokens: 2_000_000, output_tokens: 3000 } };
+    const plan = { 1: { used }, 2: [{ reviewer: null }, {}] };
+    const r = await project.run([SPEC], { plan });
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    const use = part(reportOf(project), "Model and use");
+    assert.match(use, /claude-sonnet-5-6/);
+    const rows = [...use.matchAll(/<tr>([\s\S]*?)<\/tr>/g)].map(([, row]) =>
+      [...row.matchAll(/<t[hd][^>]*>([\s\S]*?)<\/t[hd]>/g)].map(([, cell]) => cell),
+    );
+    assert.deepEqual(rows, [
+      ["Session", "Time", "Tokens in", "Tokens out", "Cost"],
+      ["Milestone 1, try 1", "2.1 min", "2M", "3K", "$1.50"],
+      ["Milestone 2, try 1", "0 min", "20.1K", "143", "$0.08"],
+      ["Milestone 2, try 2", "0 min", "20.1K", "143", "$0.08"],
+      ["Final review, try 1", "0 min", "20.1K", "143", "$0.08"],
+      ["All of it", "2.2 min", "2.1M", "3.4K", "$1.75"],
+    ]);
+  });
+
+  test("a session the report knows nothing about says so", async (t) => {
+    const project = setup(t);
+    const ended = project.run([SPEC], { plan: { 1: { run: LEFT, hangs: true } } });
+    await until(() => project.sessions().length);
+    ended.child.kill("SIGINT");
+    assert.equal((await ended).status, 1);
+    const use = part(reportOf(project), "Model and use");
+    assert.match(use, /<td>Milestone 1, try 1<\/td><td colspan="4">Not known: it ended before it said so\.<\/td>/);
+  });
+
+  test("the terminal links to the report, also when the spec is already built", async (t) => {
+    const project = setup(t);
+    const link = `Report: ${pathToFileURL(path.join(project.runFiles, "report.html")).href}`;
+    const r = await project.run();
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    assert.ok(r.stdout.trimEnd().endsWith(link), r.stdout);
+    const again = await project.run();
+    assert.match(again.stdout, /is already built, on the branch/);
+    assert.ok(again.stdout.includes(link), again.stdout);
   });
 
   // --- sessions that hang, and stopping ---
