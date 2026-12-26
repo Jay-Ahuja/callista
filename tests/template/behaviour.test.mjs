@@ -309,8 +309,16 @@ const fs = require("fs");
 const { spawnSync } = require("child_process");
 const args = process.argv.slice(2);
 if (args[0] === "--version" || args[0] === "auth") process.exit(0);
-const n = args[args.indexOf("-p") + 1].match(/milestone (\\d)/)[1];
+const prompt = args[args.indexOf("-p") + 1];
 const emit = (e) => console.log(JSON.stringify(e));
+if (!prompt.startsWith("/build ")) {
+  // The final review of the whole branch, which finds nothing.
+  emit({ type: "system", subtype: "task_started", task_id: "1", subagent_type: "reviewer" });
+  emit({ type: "system", subtype: "task_notification", task_id: "1", status: "completed" });
+  emit({ type: "result", subtype: "success", result: "{}", structured_output: { summary: "x", findings: [] } });
+  process.exit(0);
+}
+const n = prompt.match(/milestone (\\d)/)[1];
 const edit = (f, a, b) => fs.writeFileSync(f, fs.readFileSync(f, "utf8").replaceAll(a, b));
 const test = (name, commands, printed) => fs.appendFileSync("tests/app.test.mjs", 'test("' + name + '", () => assert.equal(say(' + commands.map((c) => JSON.stringify(c)).join(", ") + "), " + JSON.stringify(printed) + "));\\n");
 const npmTest = () => process.env.SKIPS_RED && n === "2" ? null : spawnSync("node", ["scripts/test.mjs"], { stdio: "ignore" });

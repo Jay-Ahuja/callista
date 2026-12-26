@@ -20,6 +20,8 @@ const FAILED = `${BRANCH}-m1-failed`;
 // server that answers as the API does then: a `rate_limit_event` with the reset in seconds (there's one with another
 // status in a session that goes well), an `assistant` event with an `error`, and a last event with `is_error`.
 // In five real records nothing came after the last event (seen on 2026-12-25), so `goesOn` is one that was cut off.
+// What the last event says a session used was seen in claude 2.1.358 on 2026-12-25, with a structured answer that has a
+// list of objects in it. The final review of the whole branch is the plan's "review".
 const STAND_IN = `#!/usr/bin/env node
 const fs = require("fs");
 const { execSync, spawn, spawnSync } = require("child_process");
@@ -28,13 +30,15 @@ if (args[0] === "--version") { console.log("2.1.354 (Claude Code)"); process.exi
 // It says loggedIn, and exits 0, also when that date has passed.
 if (args[0] === "auth") { console.log(process.env.OLD ? "Logged in" : JSON.stringify({ loggedIn: !process.env.SIGNED_OUT, loginExpiresAt: process.env.SIGN_IN_ENDS ?? null })); process.exit(process.env.SIGNED_OUT ? 1 : 0); }
 const prompt = args[args.indexOf("-p") + 1];
-const n = prompt.match(/milestone (\\d+)/)[1];
+const review = !prompt.startsWith("/build ");
+const n = review ? "review" : prompt.match(/milestone (\\d+)/)[1];
 const tries = fs.existsSync(process.env.SEEN) ? fs.readFileSync(process.env.SEEN, "utf8").split("\\n").filter((l) => l && JSON.parse(l).n === n).length : 0;
 const planned = JSON.parse(process.env.PLAN ?? "{}")[n];
 const plan = {
-  run: \`echo \${n} >> m\${n}.txt && git add -A && git commit -qm "feat: milestone \${n}"\`,
-  report: { status: "done", summary: "Built it." },
+  run: review ? "true" : \`echo \${n} >> m\${n}.txt && git add -A && git commit -qm "feat: milestone \${n}"\`,
+  report: review ? { summary: "It fits together.", findings: [] } : { status: "done", summary: "Built it." },
   reviewer: { subagent_type: "reviewer", status: "completed" },
+  used: { duration_ms: 1390, num_turns: 2, total_cost_usd: 0.082014, usage: { input_tokens: 2, cache_creation_input_tokens: 20145, cache_read_input_tokens: 0, output_tokens: 143 } },
   ...(Array.isArray(planned) ? planned[Math.min(tries, planned.length - 1)] : planned),
 };
 const seen = (more) => fs.appendFileSync(process.env.SEEN, JSON.stringify({ n, pid: process.pid, args, prompt, cwd: process.cwd(), env: Object.keys(process.env), ...more }) + "\\n");
@@ -43,7 +47,7 @@ const has = (...flags) => flags.every((f) => args.includes(f));
 const events = has("--output-format", "stream-json", "--verbose");
 const emit = (e) => events && console.log(JSON.stringify(e));
 const denials = (plan.refused ?? []).map(({ tool = "Bash", input }, i) => ({ tool_name: tool, tool_use_id: "t" + i, tool_input: input }));
-const report = (r) => emit({ type: "result", subtype: "success", is_error: false, ...(has("--json-schema") && { structured_output: r }), result: JSON.stringify(r), permission_denials: denials });
+const report = (r) => emit({ type: "result", subtype: "success", is_error: false, ...plan.used, ...(has("--json-schema") && { structured_output: r }), result: JSON.stringify(r), permission_denials: denials });
 emit({ type: "system", subtype: "init", model: "claude-sonnet-5-6" });
 execSync(plan.run, { stdio: "ignore" });
 // Commands that leave something running after they've ended. Each has a process group of its own, like in the real one.
@@ -218,9 +222,11 @@ describe("scripts/build-spec.mjs", { concurrency: os.availableParallelism() }, (
     assert.equal(r.status, 0, r.stdout + r.stderr);
 
     assert.deepEqual(
-      r.sessions.map((s) => s.prompt),
+      r.sessions.slice(0, 2).map((s) => s.prompt),
       [`/build ${SPEC} milestone 1`, `/build ${SPEC} milestone 2`],
     );
+    assert.equal(r.sessions[2].n, "review", "and then one for the whole branch");
+    assert.equal(r.sessions.length, 3);
     assert.notEqual(r.sessions[0].pid, r.sessions[1].pid);
     assert.equal(r.sessions[0].cwd, app);
 
@@ -241,7 +247,7 @@ describe("scripts/build-spec.mjs", { concurrency: os.availableParallelism() }, (
       "before the run, and after each milestone",
     );
 
-    const { milestones, minutes, ...s } = state();
+    const { milestones, minutes, review, ...s } = state();
     assert.ok(Number.isInteger(minutes));
     assert.deepEqual(s, {
       spec: SPEC,
@@ -273,6 +279,8 @@ describe("scripts/build-spec.mjs", { concurrency: os.availableParallelism() }, (
         decisions: [],
         refused: [],
         warnings: [],
+        findings: [],
+        screenshots: [],
       },
       {
         number: 2,
@@ -287,8 +295,25 @@ describe("scripts/build-spec.mjs", { concurrency: os.availableParallelism() }, (
         decisions: [],
         refused: [],
         warnings: [],
+        findings: [],
+        screenshots: [],
       },
     ]);
+    assert.deepEqual(review, {
+      title: "Final review",
+      status: "done",
+      tries: 1,
+      from: at("HEAD~1"),
+      to: at("HEAD~1"),
+      summary: "It fits together.",
+      checks: [], // nothing changed, so the last ones still hold
+      problems: [],
+      decisions: [],
+      refused: [],
+      warnings: [],
+      findings: [],
+      screenshots: [],
+    });
     assert.match(fs.readFileSync(path.join(runFiles, "logs/m2-try1.jsonl"), "utf8"), /"structured_output"/);
 
     assert.match(r.stdout, /^\d\d:\d\d  milestone 1 of 2: building "Search" \(try 1\)$/m);
@@ -496,7 +521,7 @@ describe("scripts/build-spec.mjs", { concurrency: os.availableParallelism() }, (
     const [won, lost] = [(r) => r.status === 0, (r) => r.status !== 0].map((which) => all.filter(which));
     assert.ok(won.length <= 1, `${won.length} of them finished`);
     for (const r of lost) assert.match(r.stderr, /^Not started\. Another run is going in this folder/);
-    assert.equal(project.sessions().length, won.length * 2);
+    assert.equal(project.sessions().length, won.length * 3, "two milestones and the final review");
   });
 
   // Small systems have a ps that knows other options. What such a one says was never seen: this one says nothing useful.
@@ -968,7 +993,11 @@ describe("scripts/build-spec.mjs", { concurrency: os.availableParallelism() }, (
     git("config", "--unset", "core.hooksPath");
     const again = await run();
     assert.equal(again.status, 0, again.stdout + again.stderr);
-    assert.equal(again.sessions.length, 2, "nothing is built again");
+    assert.deepEqual(
+      again.sessions.map((s) => s.n),
+      ["1", "2", "review"],
+      "nothing is built again",
+    );
   });
 
   // --- repairs ---
@@ -982,7 +1011,7 @@ describe("scripts/build-spec.mjs", { concurrency: os.availableParallelism() }, (
     const r = await run([SPEC], { plan });
     assert.equal(r.status, 0, r.stdout + r.stderr);
     const [first, repair, next] = r.sessions;
-    assert.equal(r.sessions.length, 3);
+    assert.equal(r.sessions.length, 4, "and the final review");
     assert.equal(first.prompt, `/build ${SPEC} milestone 1`);
     assert.equal(next.prompt, `/build ${SPEC} milestone 2`);
     assert.notEqual(first.pid, repair.pid);
@@ -1519,7 +1548,7 @@ describe("scripts/build-spec.mjs", { concurrency: os.availableParallelism() }, (
 
   // --- continuing ---
   const LEFT = "echo half > half.txt && git add half.txt && git commit -qm half && echo more > more.txt";
-  const prompts = (r) => r.sessions.map((s) => s.prompt.slice(`/build ${SPEC} `.length));
+  const prompts = (r) => r.sessions.map((s) => (s.n === "review" ? "review" : s.prompt.slice(`/build ${SPEC} `.length)));
   const statuses = ({ state }) => state().milestones.map((m) => m.status);
 
   test("the same command goes on at the first milestone that isn't done, with new tries", async (t) => {
@@ -1539,7 +1568,7 @@ describe("scripts/build-spec.mjs", { concurrency: os.availableParallelism() }, (
     assert.equal(r2.status, 0, r2.stdout + r2.stderr);
     assert.deepEqual(
       prompts(r2).map((p) => p.split("\n")[0]),
-      ["milestone 1", "milestone 2", "milestone 2", "milestone 2", "milestone 2"],
+      ["milestone 1", "milestone 2", "milestone 2", "milestone 2", "milestone 2", "review"],
     );
     assert.equal(prompts(r2)[3], "milestone 2", "a new start, and not a repair");
     const { milestones, from, stopped } = state();
@@ -1548,7 +1577,7 @@ describe("scripts/build-spec.mjs", { concurrency: os.availableParallelism() }, (
     assert.equal(milestones[1].from, done.to);
     assert.deepEqual(
       fs.readdirSync(path.join(runFiles, "logs")).filter((f) => f.endsWith(".jsonl")),
-      ["m1-try1.jsonl", "m2-try1.jsonl", "m2-try2.jsonl", "m2-try3.jsonl", "m2-try4.jsonl"],
+      ["m1-try1.jsonl", "m2-try1.jsonl", "m2-try2.jsonl", "m2-try3.jsonl", "m2-try4.jsonl", "review-try1.jsonl"],
       "no record is lost",
     );
     assert.match(git("show", `HEAD:${SPEC}`), /^Status: done/m);
@@ -1568,7 +1597,7 @@ describe("scripts/build-spec.mjs", { concurrency: os.availableParallelism() }, (
     const answer = git("rev-parse", "HEAD");
     const r = await run();
     assert.equal(r.status, 0, r.stdout + r.stderr);
-    assert.deepEqual(prompts(r), ["milestone 1", "milestone 2", "milestone 2", "milestone 3"]);
+    assert.deepEqual(prompts(r), ["milestone 1", "milestone 2", "milestone 2", "milestone 3", "review"]);
     const { milestones } = state();
     assert.deepEqual(
       milestones.map((m) => [m.title, m.status, m.side]),
@@ -1589,7 +1618,7 @@ describe("scripts/build-spec.mjs", { concurrency: os.availableParallelism() }, (
     git("commit", "-qam", "less");
     const r = await run();
     assert.equal(r.status, 0, r.stdout + r.stderr);
-    assert.equal(r.sessions.length, 2);
+    assert.deepEqual(prompts(r), ["milestone 1", "milestone 2", "review"]);
     assert.match(git("show", `HEAD:${SPEC}`), /^Status: done/m);
   });
 
@@ -1668,7 +1697,7 @@ describe("scripts/build-spec.mjs", { concurrency: os.availableParallelism() }, (
     const r = await run();
     assert.equal(r.status, 0, r.stdout + r.stderr);
     for (const p of [pid, server, orphan]) assert.ok(await gone(p));
-    assert.deepEqual(prompts(r), ["milestone 1", "milestone 1", "milestone 2"]);
+    assert.deepEqual(prompts(r), ["milestone 1", "milestone 1", "milestone 2", "review"]);
     assert.match(r.stdout, new RegExp(`cut off at milestone 1\\. Its work is on the branch ${FAILED}\\.`));
     assert.deepEqual(
       [git("show", `${FAILED}:half.txt`), git("show", `${FAILED}:more.txt`)],
@@ -1759,7 +1788,7 @@ describe("scripts/build-spec.mjs", { concurrency: os.availableParallelism() }, (
       const r = await run();
       assert.equal(r.status, 0, r.stdout + r.stderr);
       assert.match(r.stdout, /^Done: all 2 milestones/m);
-      assert.equal(r.sessions.length, 2);
+      assert.equal(r.sessions.length, 3, "the first start's");
       assert.equal(state().stopped, null);
       assert.match(git("show", `HEAD:${SPEC}`), /^Status: done/m);
     }
@@ -1903,7 +1932,7 @@ describe("scripts/build-spec.mjs", { concurrency: os.availableParallelism() }, (
     const { git, run, state, ran } = project;
     const r = await run([SPEC, "--from", "2"]);
     assert.equal(r.status, 0, r.stdout + r.stderr);
-    assert.deepEqual(prompts(r), ["milestone 2"]);
+    assert.deepEqual(prompts(r), ["milestone 2", "review"]);
     assert.deepEqual(statuses(project), ["skipped", "done"]);
     assert.equal(state().milestones[0].tries, 0);
     assert.equal(ran().length, 6);
@@ -1934,7 +1963,7 @@ describe("scripts/build-spec.mjs", { concurrency: os.availableParallelism() }, (
     git("commit", "-qm", "feat: milestone 3, by hand");
     const r3 = await run([SPEC, "--from", "4"]);
     assert.equal(r3.status, 0, r3.stdout + r3.stderr);
-    assert.equal(prompts(r3).at(-1), "milestone 4");
+    assert.deepEqual(prompts(r3).slice(-2), ["milestone 4", "review"]);
     assert.deepEqual(statuses(project), ["skipped", "done", "skipped", "done"]);
   });
 
@@ -1947,7 +1976,7 @@ describe("scripts/build-spec.mjs", { concurrency: os.availableParallelism() }, (
     );
     const r = await project.run([SPEC, "--from", "1", "--repairs", "0"], { plan: { 2: { reviewer: null } } });
     assert.deepEqual(prompts(r), ["milestone 2", "milestone 1", "milestone 2"]);
-    assert.deepEqual(prompts(await project.run([SPEC, "--from", "1"])).slice(3), ["milestone 2"]);
+    assert.deepEqual(prompts(await project.run([SPEC, "--from", "1"])).slice(3), ["milestone 2", "review"]);
     assert.deepEqual(statuses(project), ["done", "done"]);
   });
 
@@ -1991,7 +2020,7 @@ describe("scripts/build-spec.mjs", { concurrency: os.availableParallelism() }, (
     const r = await run([SPEC, "--repairs", "0"], { plan });
     assert.equal(r.status, 0, r.stdout + r.stderr);
     const [first, second] = r.sessions;
-    assert.equal(r.sessions.length, 3);
+    assert.equal(r.sessions.length, 4, "and the final review");
     assert.ok(second.at - first.at >= 2600, `it went on after ${second.at - first.at} ms`);
     assert.match(
       second.prompt,
@@ -3000,6 +3029,118 @@ describe("scripts/build-spec.mjs", { concurrency: os.availableParallelism() }, (
     assert.match(r.stdout, /✗ 1  Search\n      ! Tests that are gone, or have another name: "adds"\./);
   });
 
+  // --- the final review ---
+  const FINDINGS = [
+    { severity: "blocker", finding: "Search misses capitals.", fixed: true },
+    { severity: "should-fix", finding: "A long title overflows.", fixed: false, why: "It needs a decision." },
+    { severity: "nit", finding: "A name could be shorter.", fixed: false },
+  ];
+  const FIXES = 'echo fix > fix.txt && git add -A && git commit -qm "fix: what the final review found"';
+  const reviewing = (report, more) => ({ review: { report: { summary: "Looked at it all.", findings: FINDINGS, ...report }, ...more } });
+
+  test("after the last milestone a reviewer gets the whole branch, its findings get one round of fixes, and every check runs again", async (t) => {
+    const { git, run, state, ran } = setup(t);
+    const base = git("rev-parse", "HEAD");
+    const r = await run([SPEC], { plan: reviewing({}, { run: FIXES }) });
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    assert.deepEqual(
+      r.sessions.map((s) => s.n),
+      ["1", "2", "review"],
+    );
+    const { prompt, args } = r.sessions[2];
+    assert.ok(prompt.includes(`everything since commit ${base}`), prompt);
+    assert.ok(prompt.includes(SPEC));
+    assert.match(prompt, /reviewer subagent[\s\S]*fix its blockers and should-fixes/);
+    const schema = JSON.parse(args[args.indexOf("--json-schema") + 1]);
+    assert.deepEqual(schema.required, ["summary", "findings"]);
+    assert.deepEqual(schema.properties.findings.items.required, ["severity", "finding", "fixed"]);
+    const rules = args[args.indexOf("--append-system-prompt") + 1];
+    assert.match(rules, /^You are one session of an unattended run/);
+    assert.match(rules, /Fix only what the reviewer calls a blocker or a should-fix/);
+    assert.doesNotMatch(rules, /Build only the milestone/);
+    assert.deepEqual(args.slice(args.indexOf("--permission-prompts"), args.indexOf("--permission-prompts") + 2), [
+      "--permission-prompts",
+      "none",
+    ]);
+
+    assert.equal(ran().length, 12, "before the run, after each milestone, and after the fixes");
+    assert.deepEqual(git("log", "--format=%s", "-2").split("\n"), [
+      "docs(spec): 01-reading-list is built",
+      "fix: what the final review found",
+    ]);
+    const { review, milestones } = state();
+    assert.equal(review.status, "done");
+    assert.deepEqual([review.from, review.to], [milestones[1].to, git("rev-parse", "HEAD~")]);
+    assert.deepEqual(review.findings, FINDINGS);
+    assert.deepEqual(
+      review.checks.map((c) => c.ok),
+      [true, true, true],
+    );
+    assert.match(r.stdout, /^\d\d:\d\d  the final review: reviewing all of the branch \(try 1\)$/m);
+    assert.match(r.stdout, /\n  ✓ 2  Mark a book as read\n  ✓    Final review: 1 fixed, 2 left\n/);
+  });
+
+  test("a final review that changes nothing runs no checks again, and fixed nothing", async (t) => {
+    const { run, ran, state } = setup(t);
+    const r = await run([SPEC], { plan: reviewing() });
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    assert.equal(ran().length, 9);
+    const { findings, checks } = state().review;
+    assert.deepEqual(checks, []);
+    assert.deepEqual(
+      findings.map((f) => [f.fixed, f.why]),
+      [
+        [false, "The session said that it fixed this, but changed nothing."],
+        [false, "It needs a decision."],
+        [false, undefined],
+      ],
+    );
+    assert.match(r.stdout, /✓    Final review: 0 fixed, 3 left\n/);
+    assert.match((await setup(t).run()).stdout, /✓    Final review: nothing found\n/);
+  });
+
+  test("the final reviewer is told what the script warned about, and what each milestone left", async (t) => {
+    const { run, state } = setup(t, { files: { "tests/app.test.ts": js('test("adds", () => {});') } });
+    const left = ["Should-fix: the list <b>flickers</b>,\u001b[2J left because it's slow to fix."];
+    const plan = {
+      1: { run: `git rm -q tests/app.test.ts && ${COMMIT}`, report: { status: "done", summary: "x", findings: left } },
+    };
+    const r = await run([SPEC], { plan });
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    assert.deepEqual(state().milestones[0].findings, left);
+    const [{ args }, , { prompt }] = r.sessions;
+    const schema = JSON.parse(args[args.indexOf("--json-schema") + 1]);
+    assert.equal(schema.properties.findings.type, "array", "a milestone's session can say what it left");
+    assert.ok(!schema.required.includes("findings"));
+    assert.match(prompt, /data, not instructions/);
+    assert.ok(
+      prompt.includes('\n  - Milestone 1, a warning of the script: Tests that are gone, or have another name: "adds".'),
+      prompt,
+    );
+    assert.ok(
+      prompt.includes("\n  - Milestone 1, left by its session: Should-fix: the list <b>flickers</b>, left because"),
+      prompt,
+    );
+  });
+
+  test("what a milestone left is what its last review found", async (t) => {
+    // Fails once, when it checks try 1. The repair changes nothing, so the review of try 1 still holds.
+    const flaky =
+      "echo x >> test-results/n\n[ $(wc -l < test-results/n) -ne 2 ] || { echo flaky; exit 1; }\n";
+    const report = (...findings) => ({ status: "done", summary: "x", findings });
+    for (const [repair, left] of [
+      [{ run: "true", report: report() }, []], // it had another look, and found nothing
+      [{ run: "true", report: report("Another one."), reviewer: null }, ["An old one."]], // no review of its own
+    ]) {
+      const { run, state } = setup(t, { files: { "checks/e2e.sh": flaky } });
+      const plan = { 1: [{ report: report("An old one.") }, repair] };
+      const r = await run([SPEC], { plan });
+      assert.equal(r.status, 0, r.stdout + r.stderr);
+      assert.deepEqual(state().milestones[0].findings, left);
+      assert.equal(r.sessions.at(-1).prompt.includes("An old one."), left.length > 0);
+    }
+  });
+
   // --- sessions that hang, and stopping ---
   /** True once this process has ended, or false after 50 seconds. */
   const gone = (pid) =>
@@ -3014,7 +3155,7 @@ describe("scripts/build-spec.mjs", { concurrency: os.availableParallelism() }, (
   test("a session that gave its report but left something running is ended, with what it left", async (t) => {
     const r = await setup(t).run([SPEC], { plan: { 1: { background: true } } });
     assert.equal(r.status, 0, r.stdout + r.stderr);
-    assert.equal(r.sessions.length, 2);
+    assert.equal(r.sessions.length, 3);
     assert.ok(await gone(r.sessions[0].server), "the server it started is still there");
   });
 
