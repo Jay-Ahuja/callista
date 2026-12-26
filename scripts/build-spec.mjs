@@ -16,6 +16,7 @@
 //
 // Exits 0 when the whole spec is built, 1 when it stopped or didn't start, 2 when the command was wrong.
 import { spawn, spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -81,10 +82,16 @@ process.on("uncaughtException", (e) => stop(e.message));
 // --- the project and the spec ---
 /**
  * Runs a command and waits for it. In a terminal, Ctrl+C goes to everything in our process group, so a second one would
- * end this in the middle of cleaning up. That's why it gets a group of its own.
+ * end this in the middle of cleaning up. That's why it gets a group of its own. A signal that comes just before it has
+ * one ends it before it has begun, so then it's run again.
  */
-const quick = (command, args, options) =>
-  spawnSync(command, args, { encoding: "utf8", maxBuffer: 256 * 1024 * 1024, detached: true, ...options });
+function quick(command, args, options) {
+  const how = { encoding: "utf8", maxBuffer: 256 * 1024 * 1024, detached: true, ...options };
+  for (;;) {
+    const r = spawnSync(command, args, how);
+    if (!how.detached || r.error || !["SIGINT", "SIGTERM", "SIGHUP"].includes(r.signal)) return r;
+  }
+}
 // Not for a commit: there, a hook or a key for signing may need the terminal.
 const tryGit = (args, input) => quick("git", args, { cwd: project, input, detached: args[0] !== "commit" });
 const gitOutput = (args, input) => {
@@ -152,8 +159,12 @@ const readJson = (f) => {
 let used = 0; // the minutes that earlier starts of this run took
 function save() {
   state.minutes = Math.round(used + (Date.now() - begun) / MINUTE);
-  fs.writeFileSync(file("state.json"), JSON.stringify(state, null, 2));
+  // In one step: a power cut would leave half a file, and without this one nothing can go on.
+  fs.writeFileSync(file("state.json.new"), JSON.stringify(state, null, 2), { flush: true });
+  fs.renameSync(file("state.json.new"), file("state.json"));
 }
+/** Stands for a text, to see whether it's still the same. */
+const digest = (text) => createHash("sha256").update(text).digest("hex");
 
 /** The lines of a file, as { line, text }, without what's in comments. */
 const linesOf = (markdown) =>
@@ -270,7 +281,7 @@ function start(command, args, { out, err, shell = false, minutes, tick }) {
   const fds = [out, err].filter(Boolean).map((f) => fs.openSync(f, "w"));
   child = spawn(command, args, {
     cwd: project,
-    env: { ...env, [MARK]: runs },
+    env: { ...env, [MARK]: mark },
     shell,
     detached: true, // Ctrl+C is for this script, which then ends the child itself
     stdio: ["ignore", fds[0], fds.at(-1)],
@@ -302,14 +313,16 @@ function start(command, args, { out, err, shell = false, minutes, tick }) {
   );
 }
 
-const MARK = "BUILD_SPEC_RUN"; // a variable that everything we start has, with this folder's runs in it
+const MARK = "BUILD_SPEC_RUN"; // a variable that everything we start has
+const mark = digest(runs).slice(0, 16); // says in which folder. Not its name: ps may write that in another way
 let groups = new Set(); // the process groups of what we started
 /**
  * What's running now of everything we started. Looking under the child isn't enough: `npm run dev &` is under nothing
  * any more once the command that started it has ended. Nor is its process group, since Claude Code gives each command
  * one of its own (seen in 2.1.354). So this looks for the variable too. On a Mac, ps doesn't show those of a system
  * program, or of one that renamed itself (npm does). Those are only found by their group, when another one in it has
- * the variable or when it was still under the child the last time we looked. Undefined where there's no ps.
+ * the variable or when it was still under the child the last time we looked. Undefined where ps can't tell: there's none,
+ * or it's one that doesn't know these options, as on some small systems. Then it doesn't show this script either.
  */
 function processes() {
   const { stdout } = quick("ps", ["xeww", "-o", "pid=,ppid=,pgid=,stat=,command="]);
@@ -317,12 +330,12 @@ function processes() {
     const [, pid, parent, group, stat, command] = /^ *(\d+) +(\d+) +(\d+) +(\S+) (.*)/.exec(line) ?? [];
     return pid ? [{ pid: Number(pid), parent: Number(parent), group, stat, command }] : [];
   });
-  if (!all) return;
+  if (!all?.some(({ pid }) => pid === process.pid)) return;
   const found = new Set();
   for (let before = -1; found.size > before;) {
     before = found.size;
     for (const { pid, parent, group, command } of all)
-      if (found.has(parent) || groups.has(group) || command.includes(`${MARK}=${runs}`)) {
+      if (found.has(parent) || groups.has(group) || command.includes(`${MARK}=${mark}`)) {
         found.add(pid);
         groups.add(group);
       }
@@ -334,10 +347,16 @@ function processes() {
 /** Ends everything we started. It gets 5 seconds to do that itself, so Git can remove its lock files. */
 function end() {
   const asked = new Set();
-  const enough = Date.now() + MINUTE / 12;
+  let enough;
   for (;;) {
     const left = processes();
-    if (!left) return child?.kill("SIGKILL"); // then this is all we know of
+    if (!left) {
+      try {
+        if (child) process.kill(-child.pid, "SIGKILL"); // its process group is all we know of then
+      } catch {} // ended already
+      return;
+    }
+    enough ??= Date.now() + MINUTE / 12;
     const force = Date.now() >= enough;
     for (const pid of left)
       if (force || !asked.has(pid))
@@ -359,7 +378,7 @@ async function runChecks(prefix) {
     const command = commands[name];
     const out = file("logs", `${prefix}-${name.toLowerCase().replace(/\W+/g, "-")}.txt`);
     const ended = command && (await start(command, [], { out, shell: true, minutes: CHECK_MINUTES }));
-    const ok = ended && ended.code === 0;
+    const ok = ended && ended.code === 0 && !ended.late; // asked to end, some do so without an error
     results.push({ name, command, ok, ...(ok === false && { out, late: ended.late }) });
   }
   return results;
@@ -477,12 +496,15 @@ async function session(m, at) {
   });
   const record = readRecord(log);
   // What it reported doesn't count when it went on after that.
-  if (late && !record.over) Object.assign(record, { late, report: undefined });
+  if (!record.over) Object.assign(record, { late, report: undefined, error: undefined });
   if (!record.report) record.error = quote(record.error || fs.readFileSync(err, "utf8"));
   return record;
 }
 
 const LIMITED = "The session was stopped by the usage limit, before it was done.";
+/** For after a session without a report of its own: only that session heard what its reviewer said. */
+const UNREVIEWED =
+  "All of this work needs the reviewer subagent. If one had finished, what it found is lost with that session.";
 /** Waits until the usage limit is reset, if that's within the run's time. `resets` is in seconds, or unknown. */
 async function untilReset(at, resets) {
   if (!resets) stop(`The usage limit is reached, and ${AGENT} didn't say when it resets.`);
@@ -624,7 +646,7 @@ async function check(m, record, reviewed) {
     problems.push(
       `Nobody can tell which packages this needs, because it isn't valid JSON: ${some(unreadable)}.`,
     );
-  if (!reviewed) problems.push("No reviewer finished in this session.");
+  if (!reviewed) problems.push(record.report ? "No reviewer finished in this session." : UNREVIEWED);
   m.checks = await runChecks(`m${m.number}-try${m.tries}`);
   problems.push(...failures(m.checks));
   // After the checks: what they leave behind would be in the next session's way too.
@@ -643,13 +665,13 @@ const branches = () =>
       .map(([name, commit, at]) => [name, { commit, elsewhere: at !== "" && at !== project }]),
   );
 /** A session may only touch the run's branch. In another worktree someone else may be at work, so those don't count. */
-function movedBranches(before) {
+function movedBranches(before, what = "The session moved or deleted branches that aren't this run's") {
   const now = branches();
   const moved = [...before].filter(
     ([name, was]) => !was.elsewhere && !now.get(name)?.elsewhere && now.get(name)?.commit !== was.commit,
   );
   const were = moved.map(([name, { commit }]) => `\n    ${name} was at ${commit}`).join("");
-  return were && `The session moved or deleted branches that aren't this run's:${were}`;
+  return were && `${what}:${were}`;
 }
 
 // --- what a session may not change: its own permissions, and what checks its work ---
@@ -673,7 +695,7 @@ const commandsIn = (markdown) =>
 function guardsChanged(m) {
   const changed = changedSince(m.from);
   const found = new Set(changed.filter((f) => GUARDED.test(f)));
-  if (fileNow(LOCAL) !== local) found.add(LOCAL);
+  if (digest(fileNow(LOCAL)) !== local) found.add(LOCAL);
   if (commandsIn(fileNow("AGENTS.md")) !== commandsIn(fileAt(m.from, "AGENTS.md")))
     found.add("the Commands in AGENTS.md");
   const approval = (markdown) =>
@@ -987,7 +1009,7 @@ function setAside(m) {
     ...tookIgnored(m.from, side, "That branch has files that you had ignored"),
     left.length ? `Git couldn't keep everything. The rest is in ${leftFolder}: ${some(left)}.` : "",
     still.length ? `Still changed here: ${some(still)}.` : "", // inside a submodule
-    fileNow(LOCAL) === local
+    digest(fileNow(LOCAL)) === local
       ? ""
       : `Git ignores ${LOCAL}, so it's still changed. Look at it before you go on.`,
   ]
@@ -1022,7 +1044,7 @@ function putBack(m, side, leftFolder) {
 }
 
 let known; // what your own work and the checks had left in ignored places when this started
-let local; // what's in .claude/settings.local.json
+let local; // what .claude/settings.local.json was, as a digest: there may be a secret in it
 const uncommitted = (...more) => git("status", "--porcelain", "--untracked-files=normal", ...more);
 const ignored = () =>
   files("status", "--porcelain", "--untracked-files=normal", "--ignored").flatMap((line) =>
@@ -1086,6 +1108,12 @@ function yourSettings() {
 
 // Start conditions. Nothing in the project changes until all of them hold.
 
+// Or it would end itself, with everything else that has the variable.
+if (process.env[MARK] === mark)
+  stop(
+    "This was started by something that a run in this folder had started, and a run ends all of that. Start it from a new terminal.",
+  );
+
 // One run at a time in this folder, whichever spec it builds: they'd share the same files. This comes first, because a
 // run that's going looks like one that was cut off, and its work like changes to clean up.
 // Each run puts down a file of its own before it looks for others. So when two start at the same moment, at least one
@@ -1097,13 +1125,13 @@ fs.writeFileSync(lock, "");
 process.on("exit", () => fs.rmSync(lock, { force: true }));
 /** Whether this process is a run. After a crash, its number may be someone else's. */
 const isRun = (pid) => {
-  const { error, stdout } = quick("ps", ["-ww", "-o", "command=", "-p", pid]);
-  if (!error) return stdout.includes("build-spec");
   try {
-    return process.kill(Number(pid), 0);
-  } catch {
-    return false;
+    process.kill(Number(pid), 0);
+  } catch (e) {
+    if (e.code !== "EPERM") return false; // that one is there, but it's another user's
   }
+  const { stdout } = quick("ps", ["-ww", "-o", "command=", "-p", pid]);
+  return !stdout || stdout.includes("build-spec"); // when ps can't tell, it counts
 };
 for (const pid of fs.readdirSync(locks).filter((name) => name !== String(process.pid))) {
   if (isRun(pid)) stop(`Another run is going in this folder (process ${pid}).`);
@@ -1146,11 +1174,16 @@ if (earlier) {
   if (open) {
     const cutOff = open.status === "building";
     open.status = "stopped";
-    [state, known, local] = [earlier, new Set(earlier.ignored), fileNow(LOCAL)];
-    const where = putAside(open);
+    [state, known, local] = [earlier, new Set(open.open.ignored), open.open.local];
+    const moved = movedBranches(
+      new Map(open.open.others),
+      "\nSince that milestone began, other branches have moved or are gone",
+    );
+    const where = putAside(open) + moved;
     save(); // or work of yours would be put aside too, when this start is refused and you commit something
     state = undefined;
-    if (open.open) stop(where);
+    // Your own settings may be what the session made of them, and nobody has seen that yet.
+    if (open.open || digest(fileNow(LOCAL)) !== local) stop(where);
     say(`the run was ${cutOff ? "cut off" : "stopped"} at milestone ${open.number}. ${where}`);
   }
 }
@@ -1170,6 +1203,10 @@ const list = milestones(read(spec));
 if (flags.from > list.length)
   usage(`--from ${flags.from}: this spec has only ${list.length} milestone${list.length > 1 ? "s" : ""}.`);
 for (const { number, title, status, to } of earlier?.milestones ?? []) {
+  if (status === "skipped" && !flags.from && list[number - 1]?.title !== title)
+    stop(
+      `Milestone ${number} was skipped as "${title}", and that isn't what the spec has there now. Say again where to start: --from ${number} builds it, and a later one skips it too.`,
+    );
   if (status !== "done") continue;
   if (list[number - 1]?.title !== title)
     stop(
@@ -1216,7 +1253,7 @@ if (before.length)
 if (uncommitted())
   stop(`The checks change files, so nobody could tell what a session left behind:\n${uncommitted()}`);
 
-local = fileNow(LOCAL);
+local = digest(fileNow(LOCAL));
 known = new Set(ignored());
 const from = git("rev-parse", "HEAD");
 let failed;
@@ -1250,8 +1287,10 @@ for (const m of state.milestones) {
   let stuck; // how it ends when there's nothing a repair could do
   let limited = false; // whether the last session was stopped by the usage limit
   let last = { steady: false }; // when the checks ran last, what they said, and whether nothing has changed since
-  // It's `open` for as long as its work is on the run's branch and isn't done.
-  Object.assign(m, { status: "building", open: true, repairs: 0, from: git("rev-parse", "HEAD") });
+  // It's `open` for as long as its work is on the run's branch and isn't done. That has what a next start needs to know
+  // when this one is cut off: how things were before the work began.
+  const open = { ignored: [...known], local, others: [...others] };
+  Object.assign(m, { status: "building", open, repairs: 0, from: git("rev-parse", "HEAD") });
   Object.assign(m, { checks: [], problems: [], decisions: [], refused: [], warnings: [] });
   for (;;) {
     const before = { head: git("rev-parse", "HEAD"), clean: !uncommitted() };
@@ -1266,7 +1305,7 @@ for (const m of state.milestones) {
     stayOnBranch();
     m.to = git("rev-parse", "HEAD");
     const changed = m.to !== before.head || !before.clean || uncommitted() !== "";
-    reviewed = record.reviewed || (reviewed && !changed);
+    reviewed = (record.report && record.reviewed) || (reviewed && !changed);
     last.steady &&= !changed;
     // Nobody else writes in the log during a run, so whatever is new there was decided by a session.
     const [logged, log] = [fileAt(m.from, spec), fileNow(spec)].map(decisionsIn);
@@ -1294,7 +1333,8 @@ for (const m of state.milestones) {
       stop(`${AGENT} isn't signed in any more. Run: claude auth login\n    ${record.error}`);
     limited = record.ended === "rate_limit";
     if (limited) {
-      m.problems = [LIMITED, ...m.problems.filter((p) => p !== LIMITED)];
+      const kept = m.problems.filter((p) => ![LIMITED, UNREVIEWED].includes(p));
+      m.problems = [LIMITED, ...(reviewed ? [] : [UNREVIEWED]), ...kept];
       await untilReset(at, record.resets);
       stayOnBranch();
       continue; // the same try, so to speak: this doesn't use a repair
