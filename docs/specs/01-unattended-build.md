@@ -73,7 +73,7 @@ Kept here because docs/GLOSSARY.md is an empty form that ships to every app.
    - the session's record shows that a reviewer ran
    - packages in `package.json` are the old ones plus approved ones
    - permissions, hooks and check commands are unchanged
-6. After the last milestone, a reviewer looks at everything since the branch started. One session fixes blockers and should-fixes, and the script runs every check again.
+6. After the last milestone, a reviewer looks at everything since the branch started. One session fixes blockers and should-fixes, and the script runs every check again. When it changed nothing, the checks after the last milestone stand. Fixes that don't pass are put aside on `build-spec/01-reading-list-review-failed`, and the spec is built without them.
 7. The script sets the spec's status to `done`, writes the report, and prints a short version with a link to it.
 
 ### Flow 3: a milestone that fails
@@ -102,14 +102,16 @@ Each run keeps its files in the project's git folder (`git rev-parse --git-dir`,
 
 | File                 | What's in it                                                                                                                                |
 | -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
-| `state.json`         | spec path, branch, first commit, agent, model, `minutes` used, what Git `ignored` when it started, why it stopped, and a list of milestones |
-| `logs/m2-try1.jsonl` | the full record of one session                                                                                                              |
-| `screenshots/m2/`    | copies of the milestone's screenshots, because the next milestone may overwrite them                                                        |
+| `state.json`         | spec path, branch, first commit, agent, model, `minutes` used, what Git `ignored` when it started, why it stopped, a list of milestones, and the final `review` |
+| `logs/m2-try1.jsonl` | the full record of one session. The final review's are `review-try1.jsonl`                                                                  |
+| `screenshots/m2/`    | copies of the images in `test-results/screenshots/` that the milestone wrote or changed, because the next milestone may overwrite them. Links aren't followed. The final review's go in `screenshots/review/` |
 | `left/m2/`           | what Git couldn't keep of a milestone that failed. The next one gets a number                                                               |
-| `report.html`        | the report                                                                                                                                  |
+| `report.html`        | the report: one page with its styles inside, which loads nothing from elsewhere. It links the copies of the screenshots by their path from there |
 | `locks/`             | an empty file for each run that's going, named after its process                                                                            |
 
-A milestone in `state.json` has: number, title, status (`waiting`, `building`, `done`, `skipped`, `failed`, `needs you`, `stopped`), tries (every session, so no record is overwritten), `repairs` since the last start, `open` for as long as its unfinished work is still on the run's branch (with how things were before: what Git ignored, where the other branches were, and a digest of `.claude/settings.local.json`), the commit it started `from` and the one it got `to`, its `side` branch if it failed, check results, `problems` (what keeps it from being done), decisions, refused commands, reviewer findings that were left, and warnings.
+A milestone in `state.json` has: number, title, status (`waiting`, `building`, `done`, `skipped`, `failed`, `needs you`, `stopped`), tries (every session, so no record is overwritten), `repairs` since the last start, `open` for as long as its unfinished work is still on the run's branch (with how things were before: what Git ignored, where the other branches were, and a digest of `.claude/settings.local.json`), the commit it started `from` and the one it got `to`, its `side` branch if it failed, check results, `problems` (what keeps it from being done), decisions, refused commands, `findings` (what the reviewer of its last reviewed session found and that session left, in its own words), warnings, and `screenshots` (the paths of its copies).
+
+The final `review` has the same, except a number and repairs. Its status is `building`, `done`, `undone` (its fixes were put aside, `aside` says where), `stopped`, or `waiting` when a milestone was built after it. Its `findings` are everything its reviewer found: `severity` (`blocker`, `should-fix` or `nit`), `finding`, `fixed`, and `why` when it isn't fixed.
 
 Deleting the folder forgets the run. The branch and its commits stay.
 
@@ -163,6 +165,12 @@ Deleting the folder forgets the run. The branch and its commits stay.
 | A session runs longer than 90 minutes                                                                           | Stopped, and counts as a failed try. The repair goes on from the work that's there                                                                                                                                                                                                |
 | The usage limit is reached                                                                                      | Waits if the reset falls within the run's time, then goes on with the same milestone, from the work that's there. This doesn't use a repair. With no known reset time, it stops                                                                                                   |
 | The final fixes break a check                                                                                   | The branch goes back to before the fixes, and the findings go in the report                                                                                                                                                                                                       |
+| The final fixes change what checks the work, add a package that isn't approved, move another branch, rewrite commits, or aren't committed | The same: the fixes go to `build-spec/<spec>-review-failed`, and the spec is built without them. Every finding counts as left |
+| The final fixes can't be put aside                                                                               | Stops the run, and the fixes stay on the branch until the next start can put them aside |
+| The final review says it fixed something, but changed nothing                                                    | That finding counts as left. No check runs again |
+| The final review doesn't finish: no reviewer, no report, over its time limit, Ctrl+C, a crash or the sign-in     | Stops the run, as a milestone that's stopped does. Its work goes to `build-spec/<spec>-review-failed`, and the same command reviews again. At a usage limit it waits, as a milestone does |
+| A milestone is built after the final review, because the spec got one more while the run was stopped            | All of the branch is reviewed again |
+| A screenshot in `test-results/screenshots/` is a link                                                            | It isn't copied: it may point anywhere |
 | Text from an agent contains HTML                                                                                | Shown as text in the report, never run                                                                                                                                                                                                                                            |
 
 ## States and UX
@@ -228,9 +236,9 @@ Deleting the folder forgets the run. The branch and its commits stay.
 
 **Final review and report**
 
-- [ ] AC20: After the last milestone a reviewer gets the whole branch. Its blockers and should-fixes get one round of fixes, and every check runs again. [unit]
-- [ ] AC21: If those fixes break a check, the branch goes back and the findings are in the report. [unit]
-- [ ] AC22: The report is written for every ending (done, failed, needs you, stopped) and has the parts listed under States and UX. Text from agents can't run as code. [unit]
+- [x] AC20: After the last milestone a reviewer gets the whole branch. Its blockers and should-fixes get one round of fixes, and every check runs again. [unit]
+- [x] AC21: If those fixes break a check, the branch goes back and the findings are in the report. [unit]
+- [x] AC22: The report is written for every ending (done, failed, needs you, stopped) and has the parts listed under States and UX. Text from agents can't run as code. [unit]
 
 **The skill**
 
@@ -263,7 +271,7 @@ Tracer bullets: milestone 1 is the thinnest run that really works. Every milesto
 
 AC27 comes after milestone 5 at the earliest, and before the release.
 
-**Built so far:** milestones 1 to 4 (2026-12-25). Next: `/build docs/specs/01-unattended-build.md milestone 5`.
+**Built so far:** milestones 1 to 5 (2026-12-25). Next: `/build docs/specs/01-unattended-build.md milestone 6`.
 
 ## Risks and assumptions
 
@@ -296,6 +304,12 @@ AC27 comes after milestone 5 at the earliest, and before the release.
 - **The first package can make the Install line in AGENTS.md wrong.** In an app where that line said there was nothing to install, a session added an approved package, finished the work, and then stopped to ask about the line, because it may not change the Commands. That's by the rules, but the user could have been asked before the run: something for the skill in milestone 6 to look at.
 - **A `*` in a line can't be escaped.** `Bash(node a\*b)` didn't allow `node a*b`. So the line for a command with a `*` in it allows more than that command.
 
+**Seen in Claude Code 2.1.358** (with Sonnet, 2026-12-25, one short session to read its record)
+
+- **The last event says what the session used:** `duration_ms`, `total_cost_usd`, and `usage` with `input_tokens`, `cache_creation_input_tokens`, `cache_read_input_tokens` and `output_tokens`. Under `modelUsage` the cost has `costBasis: "list"`: it's what the use costs at the API's list prices, also when the sign-in is a subscription. The report says so.
+- **`--json-schema` with a list of objects works:** the final review's form came back filled in, in `structured_output`.
+- **The final review hasn't run with a real agent yet,** only with the fake one. The report was looked at in Chrome's headless shell in light, dark and 390 pixels wide. Chrome's own `--headless` keeps a wider window than you ask for, so a narrow page looks cut off there when it isn't.
+
 **Assumptions, unverified until a real run** (1 to 7 are verified, see above; 9 is settled)
 
 1. A Claude Code session started with `--json-schema` and `--output-format stream-json` puts its structured answer in the last event. Breaks at: milestone 1.
@@ -317,6 +331,9 @@ AC27 comes after milestone 5 at the earliest, and before the release.
 17. What a session leaves running can be found. On a Mac, nobody can see the variables of a system program (`/bin/sleep`, `/usr/bin/python3`) or of one that renamed itself (`npm`). Those are found when another process in their group can be, or when the command that started them ran for a second or more. On Linux all of them can be, but this has only run on a Mac so far. Where there's no `ps`, or one that doesn't know the options it needs (BusyBox, as far as we know), only the session's own process group is ended. Breaks at: a system program that a very short command left behind, a small Linux image, and the first run of the tests on Linux.
 18. A lock belongs to a run when the command of that process has `build-spec` in it. Breaks at: a copy of the script under another name.
 19. Everyone who works in a folder sees the same processes. A run in a container and one outside it, in the same folder, don't see each other's. Breaks at: the first user with a dev container who starts one in each.
+20. The session of the final review spawns the reviewer, and then says truly which findings it fixed. The script can only tell that the fixes pass the checks, and that a finding "fixed" without any change isn't. Breaks at: the first real final review.
+21. Screenshots are in `test-results/screenshots/`, where `/build` and the reference `screens.mjs` put them, and a milestone that takes one again changes its time or size. Elsewhere, the report has none. Breaks at: a project that saves them somewhere else.
+22. The last event says what a session used, with the names seen in 2.1.358. Without `duration_ms`, `total_cost_usd` or `usage` the report says "not known", but a renamed field inside `usage` counts as 0. Breaks at: a Claude Code that changes them.
 
 ## Decision log
 
@@ -384,6 +401,17 @@ AC27 comes after milestone 5 at the earliest, and before the release.
 | 59 | What if a run was cut off, and its session had changed the user's own settings? | The next start puts the work aside and stops there, once. A session may have taken out something that the user forbids, and nobody was told yet. | agent |
 | 60 | What if the spec has another milestone in the place of one that was skipped? | The run asks for `--from` again. The user said that the old one works, not the new one. | agent |
 | 61 | What if `ps` can't tell what's running? | Only the session's own process group is ended, and a lock counts for as long as its process is there. Refusing a start is better than two runs in one folder. | agent |
+| 62 | How is the whole branch reviewed? | One session spawns the reviewer on everything since the run's first commit, fixes its blockers and should-fixes test-first, and leaves its nits. It's told what the script warned about and what each milestone left, cut to 40 items of 500 characters so that it fits on the command line. It reports every finding, with its severity and whether it's fixed. | agent |
+| 63 | Do the checks run again when the final review changed nothing? | No: the checks after the last milestone stand. A finding it says it fixed then counts as left. | agent |
+| 64 | What if the final fixes don't pass? | They go to `build-spec/<spec>-review-failed`, and the branch goes back to the last milestone. The spec is still built, with exit code 0, because every milestone passed. The report says that the fixes were undone, and every finding counts as left. The same goes for fixes that a milestone may not make either (protected files, packages, other branches, rewritten commits) and for fixes that aren't committed. | agent |
+| 65 | What if those fixes can't be put aside? | The run stops, and the next start puts them aside first and reviews again. Otherwise fixes that failed would stay on a branch that's called built. | agent |
+| 66 | What if the final review doesn't finish? | The run stops, as in a milestone: the time limit, the usage limit, the sign-in, Ctrl+C and a crash work the same. No reviewer or no report doesn't finish it either. There's no repair, since there's only one round. The same command reviews again. | agent |
+| 67 | What if a milestone is built after the final review? | All of the branch is reviewed again. That happens when the spec got another milestone while the run was stopped. | agent |
+| 68 | Which screenshots belong to a milestone? | The images in `test-results/screenshots/` that it wrote or changed, by time and size. They're copied when it ends, also when it isn't done. A link isn't followed. A copy that fails is a warning, and doesn't stop the run. | agent |
+| 69 | Are the screenshots inside the report? | No, it links the copies by their path, so the page stays small. "One file" means that its styles are inside it and it loads nothing from elsewhere. A Content-Security-Policy keeps scripts out, should the escaping ever miss something. | agent |
+| 70 | Where does what each session used come from? | Its own record, when the report is written: time, tokens in (with the cache), tokens out and cost, as Claude Code says it. That cost is at list prices, also on a subscription. A session whose record doesn't say is "not known". | agent |
+| 71 | How does a milestone tell what its review left? | An optional list in its report, one finding each, with its severity and why. Only the last session that had a reviewer counts. It goes to the final reviewer and in the report. | agent |
+| 72 | Does a report that can't be written stop the run? | No. The terminal says why, and the run ends as it would have. | agent |
 
 ## Open questions
 

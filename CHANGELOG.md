@@ -12,7 +12,7 @@ Each entry says what changed and the real problem that prompted it. Apps record 
 
 ### Building a whole spec unattended (in progress)
 
-`/build` does one milestone per run, so someone has to come back and start each one by hand. These are the first four of eight steps in `docs/specs/01-unattended-build.md`; the skill that gets a spec ready for it comes later.
+`/build` does one milestone per run, so someone has to come back and start each one by hand. These are the first five of eight steps in `docs/specs/01-unattended-build.md`; the skill that gets a spec ready for it comes later.
 
 - **A script that builds every milestone of an approved spec** (`scripts/build-spec.mjs`): a new branch, and a new Claude Code session with `/build` for each milestone. It doesn't take a session's word for it. A milestone is done when the script's own run of the checks, the build and the browser tests passes, there are new commits, nothing is left uncommitted, the session's record shows that a reviewer finished, and none of your other branches moved. It never pushes, and what you forbid in your own Claude Code settings stays forbidden.
 - **It doesn't start on shaky ground:** a spec that isn't approved or has open questions, a milestones table it can't read, uncommitted changes, commands that are still `TODO`, checks that already fail, or another run that's going in the same folder.
@@ -26,7 +26,8 @@ Each entry says what changed and the real problem that prompted it. Apps record 
 - **It only installs packages that you approved.** The spec template has a new line for them, **Approved packages**, and `/interview` fills it in. Any other name in a `package.json` stops the run, however it got there.
 - **It lists what a session wasn't allowed to do,** with the line for `.claude/settings.json` that would allow it, or the reason that no line would.
 - **It warns about what the checks can't see:** tests that are gone or skipped, a check that failed and then passed though nothing had changed, changed test helpers and settings of the test, lint and build tools, and files you had ignored that are in Git now.
-- **Not yet:** a review of the whole branch at the end, and a report you can open in a browser.
+- **After the last milestone, a reviewer gets the whole branch,** and one session fixes its blockers and should-fixes. Then every check runs again. Fixes that break a check, or that a session may not make, go to `build-spec/<spec>-review-failed`, and the spec is built without them. A review that doesn't finish stops the run, and the same command reviews again.
+- **Every ending writes a report you can open in a browser:** how it ended, what was decided for you, why it stopped, each milestone with its checks, warnings, findings left and screenshots, what each session used, and the commands to go on or to look at the branch. It's one page that works offline, on a phone, in light and dark, and nothing an agent wrote can run in it. The terminal links to it.
 - **Two behaviour tests with a real agent,** in Claude Code 2.1.354 with Sonnet: `spec` built both milestones test-first, each with a review, and `spec-blocked` stopped to ask when a milestone needed a change to the data that its spec forbids.
 
 ### From a retro on Hanzi Writer, audio milestone 1
