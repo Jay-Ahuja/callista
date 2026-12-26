@@ -170,7 +170,7 @@ export const CASES = {
   spec: {
     build: "docs/specs/01-search-and-read.md",
     agents: ["claude"],
-    minutes: 40,
+    minutes: 60, // two milestones, and a review of the whole branch
     checks: [
       finished,
       ["built both milestones", (e) => e.milestones.length === 2],

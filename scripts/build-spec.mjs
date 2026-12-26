@@ -1153,10 +1153,12 @@ const tookIgnored = (from, to, what) => {
     ? [`${what}: ${some(list)}. Don't push ${list.length > 1 ? "them if they're" : "it if it's"} private.`]
     : [];
 };
+/** Where a decision is when it isn't on the run's branch: with the work that was put aside. */
+const sideNote = (m) => (m.side ? ` (On ${m.side}, with the work that was put aside.)` : "");
 /** What sessions decided themselves. This comes first: it's what you're most likely to disagree with. */
 function decisions() {
   const list = [...state.milestones, state.review ?? {}].flatMap((m) =>
-    (m.decisions ?? []).map((d) => `  - ${who(m)}: ${quote(`${d.question} ${d.decision}`)}`),
+    (m.decisions ?? []).map((d) => `  - ${who(m)}: ${quote(`${d.question} ${d.decision}${sideNote(m)}`)}`),
   );
   return list.length ? `Decided for you, because the spec didn't settle it:\n${list.join("\n")}` : "";
 }
@@ -1199,14 +1201,26 @@ const SHOTS = "test-results/screenshots"; // where /build saves them for the rev
 let shots = new Map(); // the screenshots that were there when the milestone began
 /** The screenshots that are there now, each with when it was written. */
 function screenshots() {
-  const folder = path.join(project, SHOTS);
-  const names = fs.existsSync(folder) ? fs.readdirSync(folder, { recursive: true }) : [];
-  return new Map(
-    names.flatMap((f) => {
-      const is = fs.lstatSync(path.join(folder, f)); // not what a link points to: that may be anywhere
-      return is.isFile() && /\.(png|jpe?g|gif|webp)$/i.test(f) ? [[f.split(path.sep).join("/"), `${is.mtimeMs} ${is.size}`]] : [];
-    }),
-  );
+  const found = new Map();
+  // Never through a link, to a file or a folder: that may be anywhere. What it can't read has none for us.
+  const isFolder = (f) => fs.lstatSync(f, { throwIfNoEntry: false })?.isDirectory();
+  const walk = (folder, under) => {
+    let entries = [];
+    try {
+      entries = fs.readdirSync(folder, { withFileTypes: true });
+    } catch {}
+    for (const e of entries) {
+      const [f, name] = [path.join(folder, e.name), under + e.name];
+      if (e.isDirectory()) walk(f, `${name}/`);
+      else if (e.isFile() && /\.(png|jpe?g|gif|webp)$/i.test(e.name)) {
+        const is = fs.lstatSync(f, { throwIfNoEntry: false }); // or it's gone already
+        if (is) found.set(name, `${is.mtimeMs} ${is.size}`);
+      }
+    }
+  };
+  if (isFolder(path.join(project, path.dirname(SHOTS))) && isFolder(path.join(project, SHOTS)))
+    walk(path.join(project, SHOTS), "");
+  return found;
 }
 /** Keeps a copy of the screenshots that the milestone took: the next one may take them again. */
 function keepScreenshots(m) {
@@ -1251,7 +1265,8 @@ function result() {
         : n
           ? `the final review found ${n} thing${n > 1 ? "s" : ""} and fixed ${fixed || "none"}`
           : "the final review found nothing";
-    const which = built === total ? `All ${total} milestones` : `${built} of the ${total} milestones`;
+    const which =
+      built < total ? `${built} of the ${total} milestones` : total > 1 ? `All ${total} milestones` : "The only milestone";
     return `${which} of ${spec} ${built > 1 ? "are" : "is"} built and checked, on the branch ${branch}, and ${review}.`;
   }
   const at = stoppedAt();
@@ -1319,7 +1334,7 @@ function spending(all) {
   const row = ({ session, used }) =>
     `<tr><td>${html(session)}</td>${used ? cells(used) : `<td colspan="4">Not known: its record doesn't say.</td>`}</tr>`;
   const total = { minutes: sum("minutes"), in: sum("in"), out: sum("out"), cost: sum("cost") };
-  return `<p>Model: <code>${html(state.model ?? "not known")}</code>. ${state.stopped === null ? `The run took ${state.minutes} minutes` : `The run has taken ${state.minutes} minutes so far`}. What each session used, as ${AGENT} says it did:</p>
+  return `<p>Model: <code>${html(state.model ?? "not known")}</code>. ${state.stopped === null ? `The run took ${state.minutes} minutes` : `The run has taken ${state.minutes} minutes so far`}. What each session used, as ${AGENT} says it did. Its cost is at the API's list prices, also when you pay for a subscription:</p>
 <div class="table"><table>
 <tr><th scope="col">Session</th><th scope="col">Time</th><th scope="col">Tokens in</th><th scope="col">Tokens out</th><th scope="col">Cost</th></tr>
 ${rows.map(row).join("\n")}
@@ -1341,7 +1356,7 @@ function commandsToRun(all) {
 /** Writes the page, in one step like state.json. */
 function writeReport() {
   const all = [...state.milestones, ...(state.review && state.review.status !== "waiting" ? [state.review] : [])];
-  const decided = all.flatMap((m) => (m.decisions ?? []).map((d) => html(`${who(m)}: ${d.question} ${d.decision}`)));
+  const decided = all.flatMap((m) => (m.decisions ?? []).map((d) => html(`${who(m)}: ${d.question} ${d.decision}${sideNote(m)}`)));
   const page = `<!doctype html>
 <html lang="en">
 <head>
@@ -1381,7 +1396,7 @@ footer { margin-top: 3rem; font-size: .85rem; color: var(--muted); overflow-wrap
 <h1>${html(name)}</h1>
 <p class="result">${html(result())}</p>
 <h2>Decided for you</h2>
-${decided.length ? `<p>The spec didn't settle these, so a session chose. Each is in the spec's Decision log.</p>${bullets(decided)}` : "<p>Nothing: the spec settled it all.</p>"}
+${decided.length ? `<p>The spec didn't settle these, so a session chose. Each is in the spec's Decision log, on the branch with that session's work.</p>${bullets(decided)}` : "<p>Nothing: the spec settled it all.</p>"}
 ${state.stopped === null ? "" : `<h2>Why it stopped</h2>\n<pre>${html(state.stopped)}</pre>`}
 <h2>Milestones</h2>
 ${all.map(entry).join("\n")}
@@ -1484,22 +1499,27 @@ async function finalReview() {
   }
   r.summary = record.report.summary;
   r.findings = record.report.findings ?? [];
-  r.problems = [];
-  if (r.to === r.from && !uncommitted())
+  // Also without a commit: your own settings and other branches aren't in it. The checks needn't run then.
+  const off = [...offLimits(r), movedBranches(others)].filter(Boolean);
+  if (off.length) r.problems = off;
+  else if (r.to !== r.from || uncommitted()) {
+    say(`${at} the session ended, checking its fixes`);
+    r.problems = await check(r);
+    stayOnBranch();
+  } else {
+    r.problems = [];
     for (const f of r.findings.filter((f) => f.fixed))
       Object.assign(f, { fixed: false, why: "The session said that it fixed this, but changed nothing." });
-  else {
-    say(`${at} the session ended, checking its fixes`);
-    r.problems = [...offLimits(r), ...(await check(r))];
-    stayOnBranch();
   }
   const hidden = warn(r);
   keepScreenshots(r);
   if (r.problems.length) {
     const aside = putAside(r);
-    if (r.open) {
-      r.status = "stopped"; // the next start puts it aside, and then reviews again
-      stop(`The fixes of the final review can't be kept:\n  - ${r.problems.join("\n  - ")}\n\n${aside}`);
+    const yours = digest(fileNow(LOCAL)) !== local; // Git doesn't keep it, so that can't be undone
+    if (r.open || yours) {
+      r.status = "stopped"; // the next start puts it aside, if it's still here, and then reviews again
+      const still = yours && !aside.includes(LOCAL) ? `\n\nGit ignores ${LOCAL}, so it's still changed. Look at it before you go on.` : "";
+      stop(`The fixes of the final review can't be ${yours ? "undone" : "kept"}:\n  - ${r.problems.join("\n  - ")}\n\n${aside}${still}`);
     }
     Object.assign(r, { status: "undone", aside });
     say(`${at} its fixes were undone`);
@@ -1597,7 +1617,7 @@ if (earlier) {
     [state, known, local] = [earlier, new Set(open.open.ignored), open.open.local];
     const moved = movedBranches(
       new Map(open.open.others),
-      "\nSince that milestone began, other branches have moved or are gone",
+      `\nSince ${open.number ? "that milestone" : "the final review"} began, other branches have moved or are gone`,
     );
     const where = putAside(open) + moved;
     save(); // or work of yours would be put aside too, when this start is refused and you commit something

@@ -1613,7 +1613,8 @@ describe("scripts/build-spec.mjs", { concurrency: os.availableParallelism() }, (
   });
 
   test("finishes when you took out what wasn't built", async (t) => {
-    const { git, run, write } = setup(t);
+    const project = setup(t);
+    const { git, run, write } = project;
     assert.equal((await run([SPEC, "--repairs", "0"], { plan: { 2: { reviewer: null } } })).status, 1);
     write(SPEC, spec({ status: "building", rows: "| 1 | Search | | | |" }));
     git("commit", "-qam", "less");
@@ -1621,6 +1622,10 @@ describe("scripts/build-spec.mjs", { concurrency: os.availableParallelism() }, (
     assert.equal(r.status, 0, r.stdout + r.stderr);
     assert.deepEqual(prompts(r), ["milestone 1", "milestone 2", "review"]);
     assert.match(git("show", `HEAD:${SPEC}`), /^Status: done/m);
+    assert.match(
+      unescaped(/<p class="result">([^<]*)/.exec(reportOf(project))[1]),
+      /^The only milestone of docs\/specs\/01-reading-list\.md is built and checked, /,
+    );
   });
 
   test("checks the start conditions again before it goes on, and changes nothing when one doesn't hold", async (t) => {
@@ -2366,7 +2371,7 @@ describe("scripts/build-spec.mjs", { concurrency: os.availableParallelism() }, (
     assert.equal(r.status, 1);
     assert.match(
       r.stdout,
-      /\nStopped at milestone 2, "Mark a book as read"\.\n\nDecided for you, [^\n]+\n  - Milestone 1: An empty list\? Says so\.\n  - Milestone 2: Which order\? As added\.\n\nIt isn't done:/,
+      /\nStopped at milestone 2, "Mark a book as read"\.\n\nDecided for you, [^\n]+\n  - Milestone 1: An empty list\? Says so\.\n  - Milestone 2: Which order\? As added\. \(On build-spec\/01-reading-list-m2-failed, with the work that was put aside\.\)\n\nIt isn't done:/,
     );
   });
 
@@ -3185,6 +3190,16 @@ describe("scripts/build-spec.mjs", { concurrency: os.availableParallelism() }, (
     assert.match(r.stdout, /^\d\d:\d\d  the final review: going on with it \(try 2\)$/m);
   });
 
+  test("a final review that changes nothing after a usage limit is done, and fixed nothing", async (t) => {
+    const { run, state } = setup(t);
+    const report = { summary: "Looked at it all.", findings: FINDINGS };
+    const r = await run([SPEC], { plan: { review: [{ fails: LIMIT, resetsIn: 1 }, { report }] } });
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    const { review } = state();
+    assert.deepEqual([review.status, review.tries, review.problems, review.checks], ["done", 2, [], []]);
+    assert.deepEqual(review.findings.map((f) => f.fixed), [false, false, false]);
+  });
+
   test("a final review at the limit that did what it may not do stops, without waiting", async (t) => {
     const project = setup(t);
     const plan = { review: { run: `echo {} > .claude/settings.json && ${FIXES}`, fails: LIMIT, resetsIn: 30 } };
@@ -3226,12 +3241,14 @@ describe("scripts/build-spec.mjs", { concurrency: os.availableParallelism() }, (
     await ended;
     assert.equal(state().review.status, "building");
     assert.ok(state().review.open);
+    git("branch", "-f", "main", "HEAD");
     const r = await run();
     assert.equal(r.status, 0, r.stdout + r.stderr);
     assert.match(
       r.stdout,
       new RegExp(`cut off at the final review\\. Its work is on the branch ${BRANCH}-review-failed\\.`),
     );
+    assert.match(r.stdout, /\nSince the final review began, other branches have moved or are gone:\n    main was at /);
     assert.equal(git("show", `${BRANCH}-review-failed:more.txt`), "more");
     assert.deepEqual(prompts(r).slice(2), ["review", "review"]);
     assert.equal(state().review.status, "done");
@@ -3265,9 +3282,14 @@ describe("scripts/build-spec.mjs", { concurrency: os.availableParallelism() }, (
   for (const [what, fixes, why] of [
     ["break a check", `touch broken-all && ${FIXES}`, /^All checks failed \(sh checks\/all\.sh\)[\s\S]*1 problem in all/],
     [
-      "change what checks the work",
+      "change the project's permissions",
       `echo {} > .claude/settings.json && ${FIXES}`,
       /^It changed \.claude\/settings\.json\. A session may not change/,
+    ],
+    [
+      "add a package that isn't approved",
+      `echo '{ "dependencies": { "left-pad": "1.0.0" } }' > package.json && ${FIXES}`,
+      /^It added packages that the spec doesn't approve: /,
     ],
     ["move another branch", `${FIXES} && git branch -f main HEAD`, /^The session moved or deleted[\s\S]*main was at/],
     ["aren't committed", "echo fix > fix.txt", /^The session made no commits here\.$/],
@@ -3275,7 +3297,7 @@ describe("scripts/build-spec.mjs", { concurrency: os.availableParallelism() }, (
     test(`when the final fixes ${what}, the branch goes back to before them, and the spec is built`, async (t) => {
       const project = setup(t);
       const { app, git, run, state } = project;
-      const r = await run([SPEC], { plan: reviewing({}, { run: fixes }) });
+      const r = await run([SPEC], { plan: reviewing({}, { run: `${decide("| 2 | Which word? | Read. | agent (unattended) |")} && ${fixes}` }) });
       assert.equal(r.status, 0, r.stdout + r.stderr);
       const { milestones, review } = state();
       assert.equal(review.status, "undone");
@@ -3301,7 +3323,48 @@ describe("scripts/build-spec.mjs", { concurrency: os.availableParallelism() }, (
       const whole = reportOf(project);
       assert.match(unescaped(/<p class="result">([^<]*)/.exec(whole)[1]), /, and the fixes of the final review were undone\.$/);
       assert.ok(part(whole, "Commands").includes(`git log --oneline ${milestones[1].to}..${BRANCH}-review-failed`));
+      // What it decided went with its work.
+      const where = `Which word? Read. (On ${BRANCH}-review-failed, with the work that was put aside.)`;
+      assert.ok(r.stdout.includes(`\n  - Final review: ${where}\n`), r.stdout);
+      assert.ok(unescaped(part(whole, "Decided for you")).includes(`Final review: ${where}`));
+      assert.doesNotMatch(git("show", `HEAD:${SPEC}`), /Which word\?/);
     });
+
+  test("a final review that commits nothing still may not move a branch, or change your own settings", async (t) => {
+    const moved = setup(t);
+    const r = await moved.run([SPEC], { plan: reviewing({}, { run: "git branch -f main HEAD" }) });
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    const { review } = moved.state();
+    assert.equal(review.status, "undone");
+    assert.match(review.problems[0], /^The session moved or deleted branches that aren't this run's:\n    main was at [0-9a-f]{40}$/);
+    assert.deepEqual(review.checks, [], "they'd be undone anyway");
+    assert.match(r.stdout, /\n  ✗    Final review: its fixes were undone, so all 3 findings are left\n/);
+
+    // That can't be undone, since Git doesn't keep it. So you get to look first.
+    const yours = setup(t, { files: { ".gitignore": "test-results/\n.claude/settings.local.json\n" } });
+    yours.write(".claude/settings.local.json", '{ "permissions": { "deny": ["Bash(curl:*)"] } }');
+    const r2 = await yours.run([SPEC], { plan: reviewing({}, { run: "echo {} > .claude/settings.local.json" }) });
+    assert.equal(r2.status, 1, r2.stdout + r2.stderr);
+    assert.match(r2.stdout, /^Stopped at the final review\. The fixes of the final review can't be undone:\n  - It changed \.claude\/settings\.local\.json\./m);
+    assert.match(r2.stdout, /\n\nGit ignores \.claude\/settings\.local\.json, so it's still changed\. Look at it before you go on\.\n/);
+    assert.equal(yours.state().review.status, "stopped");
+    assert.match(yours.git("show", `HEAD:${SPEC}`), /^Status: building/m);
+    const again = await yours.run([SPEC]);
+    assert.equal(again.status, 0, again.stdout + again.stderr);
+    assert.deepEqual(prompts(again), ["milestone 1", "milestone 2", "review", "review"]);
+  });
+
+  test("a final review stops, and puts nothing back, when the branch was switched during its checks", async (t) => {
+    const { git, run, state } = setup(t, { files: { "checks/e2e.sh": "[ -e fix.txt ] || exit 0\ngit switch -q yours\n" } });
+    git("branch", "yours");
+    const r = await run([SPEC], { plan: reviewing({}, { run: FIXES }) });
+    assert.equal(r.status, 1, r.stdout + r.stderr);
+    assert.match(r.stdout, /This folder is on "yours" now/);
+    assert.equal(state().review.status, "stopped");
+    assert.equal(git("log", "-1", "--format=%s", "yours"), "base");
+    assert.equal(git("log", "-1", "--format=%s", BRANCH), "fix: what the final review found");
+    assert.equal(git("branch", "--list", `${BRANCH}-*`), "");
+  });
 
   test("final fixes that can't be put aside stop the run, and are still here", async (t) => {
     const { app, git, run, state } = setup(t);
@@ -3419,7 +3482,7 @@ describe("scripts/build-spec.mjs", { concurrency: os.availableParallelism() }, (
     const evil = '<script>alert(1)</script><img src=x onerror="alert(2)">\u001b[2J\u0007\u0008';
     const plan = {
       1: {
-        run: `${decide(`| 2 | ${evil.replace(/[\u0000-\u001f]/g, "")} | Yes. | agent (unattended) |`)} && ${COMMIT}`,
+        run: `${decide(`| 2 | ${evil.replace(/[\u0000-\u001f]/g, "")} | Yes. | agent (unattended) |`)} && mkdir -p test-results/screenshots && echo x > 'test-results/screenshots/a"><b onmouseover=alert(3)>-390.png' && ${COMMIT}`,
         report: { status: "done", summary: "x", findings: [evil] },
         refused: [{ input: { command: `echo '${evil}'` }, why: `echo '${evil}'` }],
       },
@@ -3429,7 +3492,8 @@ describe("scripts/build-spec.mjs", { concurrency: os.availableParallelism() }, (
     assert.equal(r.status, 0, r.stdout + r.stderr);
     const page = reportOf(project);
     assert.ok(page.includes("&lt;script&gt;alert(1)&lt;/script&gt;&lt;img src=x onerror=&quot;alert(2)&quot;&gt;"));
-    assert.doesNotMatch(page, /<script|<img src=x|onerror="/);
+    assert.doesNotMatch(page, /<script|<img src=x|onerror="|<b onmouseover/);
+    assert.ok(page.includes('<img src="screenshots/m1/a%22%3E%3Cb%20onmouseover%3Dalert(3)%3E-390.png" alt="Milestone 1: a&quot;&gt;&lt;b onmouseover=alert(3)&gt; at 390 pixels wide"'));
     assert.doesNotMatch(page, /[\u0000-\u0008\u000b-\u001f]/, "no control characters");
     assert.match(page, /<meta http-equiv="Content-Security-Policy" content="default-src 'none'; /, "and nothing would run if it could");
     for (const where of ["Decided for you", "1. Search", "Final review"])
@@ -3478,6 +3542,7 @@ describe("scripts/build-spec.mjs", { concurrency: os.availableParallelism() }, (
     assert.equal(r.status, 0, r.stdout + r.stderr);
     const use = part(reportOf(project), "Model and use");
     assert.match(use, /claude-sonnet-5-6/);
+    assert.match(use, /Its cost is at the API's list prices, also when you pay for a subscription:/);
     const rows = [...use.matchAll(/<tr>([\s\S]*?)<\/tr>/g)].map(([, row]) =>
       [...row.matchAll(/<t[hd][^>]*>([\s\S]*?)<\/t[hd]>/g)].map(([, cell]) => cell),
     );
@@ -3528,6 +3593,32 @@ describe("scripts/build-spec.mjs", { concurrency: os.availableParallelism() }, (
       assert.deepEqual(state().milestones[0].screenshots, ["c-390.png"]);
       assert.deepEqual(fs.readdirSync(path.join(runFiles, "screenshots/m1")), ["c-390.png"], "the earlier ones are gone");
     }
+  });
+
+  test("screenshots behind a link aren't kept, and a folder that can't be read doesn't stop the run", async (t) => {
+    const { app, run, state } = setup(t);
+    const locked = path.join(app, "test-results/screenshots/locked");
+    t.after(() => fs.existsSync(locked) && fs.chmodSync(locked, 0o755));
+    const plan = {
+      1: {
+        run: `mkdir -p elsewhere ${locked} && echo x > elsewhere/a-390.png && ln -s ../../elsewhere test-results/screenshots/pics && echo x > test-results/screenshots/b-390.png && chmod 000 ${locked} && echo 1 > m1.txt && ${COMMIT}`,
+      },
+      2: { run: `chmod 755 ${locked} && rm -rf test-results/screenshots && ln -s ../elsewhere test-results/screenshots && echo 2 > m2.txt && ${COMMIT}` },
+    };
+    const r = await run([SPEC], { plan });
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    const [one, two] = state().milestones;
+    assert.deepEqual([one.screenshots, two.screenshots], [["b-390.png"], []]);
+    assert.ok(!one.warnings.some((w) => w.includes("couldn't be kept")), one.warnings);
+
+    // The checks before the run made test-results, so it's moved first.
+    const linked = setup(t, { files: { ".gitignore": "test-results/\nelsewhere/\n" } });
+    const there =
+      "mkdir -p elsewhere/screenshots && echo x > elsewhere/screenshots/c-390.png && mv test-results/ran elsewhere/ && rm -rf test-results && ln -s elsewhere test-results";
+    const r2 = await linked.run([SPEC], { plan: { 1: { run: `${there} && echo 1 > m1.txt && ${COMMIT}` } } });
+    assert.equal(r2.status, 0, r2.stdout + r2.stderr);
+    assert.ok(fs.lstatSync(path.join(linked.app, "test-results")).isSymbolicLink());
+    assert.deepEqual(linked.state().milestones[0].screenshots, [], "nor when test-results is a link");
   });
 
   test("screenshots that can't be kept are a warning, and the report that can't be written is told", async (t) => {
