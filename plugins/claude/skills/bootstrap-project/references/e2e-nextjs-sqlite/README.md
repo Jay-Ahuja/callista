@@ -4,7 +4,7 @@ These files come from a project bootstrapped from this template, and they're ver
 
 | File                   | Goes to                                                                                 | What to adapt                                                          |
 | ---------------------- | --------------------------------------------------------------------------------------- | ---------------------------------------------------------------------- |
-| `playwright.config.ts` | repo root                                                                               | the DB env var name (`SHELF_DB`), the temp file prefix, the port       |
+| `playwright.config.ts` | repo root                                                                               | the DB env var name (`SHELF_DB`), the temp file prefix                 |
 | `fixtures.ts`          | `e2e/`                                                                                  | the import paths for the db and seed modules                           |
 | `teardown.ts`          | `e2e/`                                                                                  | the temp file prefix (it refuses to delete anything else)              |
 | `smoke.spec.ts`        | `e2e/`                                                                                  | the title, the h1 and the live-data assertion                          |
@@ -22,6 +22,7 @@ What it guarantees:
 - **Unit tests can't read real user state:** `APPDATA`, `LOCALAPPDATA`, `HOME`, `USERPROFILE` and `XDG_CONFIG_HOME` point at a folder that does not exist, so a dependency a test forgot to inject fails on every machine, not only in CI.
 - **One fresh temp database per run,** shared by the server and the tests through an env var that's set once in the runner process.
 - **`reuseExistingServer: false`,** so tests never run against a stale server.
+- **A port for each checkout,** worked out from its folder (20000–29999), so two worktrees can run e2e at the same time. `E2E_PORT` overrides it. The config needs ES modules (`"type": "module"`); in a CommonJS project, use `__dirname` instead of `import.meta.dirname`.
 - **A run can't go on for hours:** `globalTimeout` stops it after 15 minutes. If it trips, check the machine's load first; a suite that really needs longer sets `E2E_GLOBAL_TIMEOUT=<ms>`.
 - **Automatic fixtures:** every test starts with an empty database, and any console error fails the test.
 - **Teardown deletes the temp database** and won't touch anything else.

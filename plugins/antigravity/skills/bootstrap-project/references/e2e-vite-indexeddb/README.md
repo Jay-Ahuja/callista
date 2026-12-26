@@ -4,7 +4,7 @@ For an app with no server, whose data lives in the browser. A test in the templa
 
 | File                   | Goes to                                                                  | What to adapt                                                            |
 | ---------------------- | ------------------------------------------------------------------------ | ------------------------------------------------------------------------ |
-| `playwright.config.ts` | repo root                                                                | the port                                                                 |
+| `playwright.config.ts` | repo root                                                                | —                                                                        |
 | `vitest.config.ts`     | repo root                                                                | the time zone, if you want another non-UTC one (keep the rest)           |
 | `tsconfig.test.json`   | repo root                                                                | —                                                                        |
 | `fixtures.ts`          | `e2e/`                                                                   | the import path of the test hooks                                        |
@@ -42,6 +42,7 @@ What it guarantees:
 - **The hooks are waited for** before every call. They arrive after a dynamic import, which can finish after the page's `load`; calling them straight away fails now and then. If they never come, the error asks whether this is an e2e build.
 - **Any console error fails the test.**
 - **`reuseExistingServer: false`,** so tests never run against a stale server.
+- **A port for each checkout,** worked out from its folder (20000–29999), so two worktrees can run e2e at the same time. `E2E_PORT` overrides it. The config needs ES modules (`"type": "module"`); in a CommonJS project, use `__dirname` instead of `import.meta.dirname`.
 - **A run can't go on for hours:** `globalTimeout` stops it after 15 minutes. If it trips, check the machine's load first; a suite that really needs longer sets `E2E_GLOBAL_TIMEOUT=<ms>`.
 - **Time-zone bugs fail everywhere,** and **unit tests can't read real user state:** they run in `America/New_York`, with the home and config folders pointing at one that doesn't exist.
 - **`npm run db:seed` proves the sample data fits the schema** on a new database. To see that data in the app, run `npm run dev` and open `/?seed`: **this replaces the data in that browser's dev database.**

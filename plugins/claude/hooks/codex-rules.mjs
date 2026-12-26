@@ -43,6 +43,11 @@ export const CODEX_PROMPT = [
   rule("git push origin main", why.push, 2),
   rule("git merge feature", "Merges a branch.", 2),
   rule("git rebase main", "Rewrites history.", 2),
+  rule(
+    "git update-ref refs/heads/feature HEAD~1",
+    "Moves a branch or other ref, which can rewrite history.",
+    2,
+  ),
   rule("git reset --hard HEAD~1", why.discard, 3),
   rule("git reset --merge HEAD~1", why.discard, 3),
   rule("git reset --keep HEAD~1", why.discard, 3),

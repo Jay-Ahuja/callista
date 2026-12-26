@@ -29,6 +29,24 @@ Each entry says what changed and the real problem that prompted it. Apps record 
 - **Not yet:** a review of the whole branch at the end, and a report you can open in a browser.
 - **Two behaviour tests with a real agent,** in Claude Code 2.1.354 with Sonnet: `spec` built both milestones test-first, each with a review, and `spec-blocked` stopped to ask when a milestone needed a change to the data that its spec forbids.
 
+### From a retro on Hanzi Writer, audio milestone 1
+
+From a React + Vite SPA with IndexedDB, built from this template.
+
+### Changed
+
+- **Rewriting history needs a yes, also when permission prompts are off** (`AGENTS.md`, `docs/guardrails.md`, `.claude/hooks/git-guard.mjs`, `.claude/hooks/codex-rules.mjs`). An agent tidied an unpushed branch with `git rebase -i --autosquash`, then `git update-ref refs/heads/<branch>`, without asking. Nothing was lost. AGENTS.md named pushing and deploying but not rewriting history; the session skipped permission prompts, so the guard's "ask" for the rebase reached nobody; and `update-ref` without `-d` got no decision at all. The rule now names both commands and says to ask in chat when prompts are off. The guard asks before an `update-ref` in every agent, and still blocks one that deletes a ref. **New prompt to expect:** `git update-ref` for any ref, tags included, because Codex's rules can't tell a branch from the rest.
+- **A failing test that never passed proves nothing** (`.claude/rules/testing.md`, "Break it on purpose"). A new e2e test was run only against a build with its guard broken. It went red and was counted as proof, but it was red on the unbroken app too: it expected one download where the app rightly makes two. It was committed, and the next full run caught it. The rule asked for a red run and not for a green one before it. It now says to see the test pass, then break the line, and that it must fail for that reason.
+- **The setup a test varies is asserted too** (`.claude/rules/testing.md`, "Keep the promise in its name"). Three tests, one per prompt mode, chose the mode and then checked only that a field had some value, so all three could have run in the same mode; the reviewer caught it. The rule covered the behaviour in a test's title but not the condition. A test "as an admin" now first asserts that the user is one.
+- **`/build` step 1: loosening a spec rule for some cases is a spec change.** An approved spec said a recording never plays for a reading it doesn't say. The build let one recording serve two spellings of 135 words, noted that in the Decision log, and asked only in its final report; the reviewer flagged it. "Stop when the spec is wrong or incomplete" didn't clearly cover an exception to a rule that was right. The build now makes the strict version and asks.
+- **`AGENTS.md` and `testing.md` are tightened to make room** under their word caps. Every instruction is kept; some wording is shorter.
+
+### Fixed
+
+- **Each checkout runs its e2e tests on its own port** (`playwright.config.ts` in `docs/reference/e2e-nextjs-sqlite/` and `docs/reference/e2e-vite-indexeddb/`). Both configs had one fixed port, so while another worktree ran its tests, two runs stopped at once with the port taken. The agent had read a Gotcha about it, and `testing.md` only asks that a clash is reported, which doesn't prevent it. Without `E2E_PORT`, the port now comes from a hash of the config's folder (20000–29999). A random free port wouldn't work: Playwright loads the config again in each worker.
+
+**To upgrade an app:** `/template-sync` brings the rules, `/build` and the guard. Fold the changed lines into AGENTS.md and `docs/guardrails.md`, run `node scripts/agent-files.mjs`, and copy the `folder`, `hash` and `PORT` lines and the `createHash` import into your `playwright.config.ts`. In a CommonJS app, use `__dirname` instead of `import.meta.dirname`.
+
 ## [4.1.0] - 2026-12-24
 
 ### Plugins for Claude Code, Codex and Antigravity
