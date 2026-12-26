@@ -621,13 +621,16 @@ function readRecord(log) {
     if (e.type === "result") {
       [record.report, record.error] = [e.structured_output, e.result];
       record.ended = e.is_error ? failure : undefined;
-      const u = e.usage ?? {}; // what it used so far, as it says (seen in 2.1.358)
-      record.used = {
-        minutes: (e.duration_ms ?? 0) / 60_000,
-        in: (u.input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0) + (u.cache_read_input_tokens ?? 0),
-        out: u.output_tokens ?? 0,
-        cost: e.total_cost_usd ?? 0,
-      };
+      const u = e.usage; // what it used so far, as it says (seen in 2.1.358)
+      record.used =
+        u && typeof e.duration_ms === "number" && typeof e.total_cost_usd === "number"
+          ? {
+              minutes: e.duration_ms / 60_000,
+              in: (u.input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0) + (u.cache_read_input_tokens ?? 0),
+              out: u.output_tokens ?? 0,
+              cost: e.total_cost_usd,
+            }
+          : undefined;
       for (const d of e.permission_denials ?? []) denied.set(d.tool_use_id, d);
     }
     if (e.type === "assistant") failure = e.error;
@@ -1159,7 +1162,7 @@ function decisions() {
 }
 /** What came of the final review, in a few words. */
 function outcome(r) {
-  const fixed = r.findings.filter((f) => f.fixed && r.status === "done").length;
+  const fixed = r.findings.filter((f) => f.fixed).length;
   const n = r.findings.length;
   if (r.status === "undone")
     return `its fixes were undone${n ? `, so ${n > 1 ? `all ${n} findings are` : "its finding is"} left` : ""}`;
@@ -1240,7 +1243,7 @@ function result() {
   const r = state.review;
   if (state.stopped === null) {
     const [built, total] = [state.milestones.filter((m) => m.status === "done").length, state.milestones.length];
-    const fixed = r.status === "done" ? r.findings.filter((f) => f.fixed).length : 0;
+    const fixed = r.findings.filter((f) => f.fixed).length;
     const n = r.findings.length;
     const review =
       r.status === "undone"
@@ -1286,9 +1289,7 @@ function entry(m) {
   const wrong =
     m.status === "undone"
       ? `<p>Its fixes were undone, because:</p>${problems}<p>${html(m.aside)}</p>`
-      : isBuilt(m) || m.status === "waiting"
-        ? ""
-        : problems;
+      : problems;
   return [
     `<h3 id="${tag(m)}">${html(m.number ? `${m.number}. ${m.title}` : m.title)}</h3>`,
     `<p class="${m.status === "done" ? "ok" : isBuilt(m) || m.status === "waiting" ? "" : "bad"}">${html(how)}</p>`,
@@ -1316,13 +1317,13 @@ function spending(all) {
       .map((cell) => `<td>${cell}</td>`)
       .join("");
   const row = ({ session, used }) =>
-    `<tr><td>${html(session)}</td>${used ? cells(used) : '<td colspan="4">Not known: it ended before it said so.</td>'}</tr>`;
+    `<tr><td>${html(session)}</td>${used ? cells(used) : `<td colspan="4">Not known: its record doesn't say.</td>`}</tr>`;
   const total = { minutes: sum("minutes"), in: sum("in"), out: sum("out"), cost: sum("cost") };
   return `<p>Model: <code>${html(state.model ?? "not known")}</code>. ${state.stopped === null ? `The run took ${state.minutes} minutes` : `The run has taken ${state.minutes} minutes so far`}. What each session used, as ${AGENT} says it did:</p>
 <div class="table"><table>
 <tr><th scope="col">Session</th><th scope="col">Time</th><th scope="col">Tokens in</th><th scope="col">Tokens out</th><th scope="col">Cost</th></tr>
 ${rows.map(row).join("\n")}
-<tr><td>All of it</td>${cells(total)}</tr>
+<tr><td>${rows.every(({ used }) => used) ? "All of it" : "All that's known"}</td>${cells(total)}</tr>
 </table></div>`;
 }
 /** The commands to go on, and to look at what the run did. */
