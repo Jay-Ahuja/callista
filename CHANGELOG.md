@@ -10,6 +10,26 @@ Each entry says what changed and the real problem that prompted it. Apps record 
 
 ## [Unreleased]
 
+### Building a whole spec unattended (in progress)
+
+`/build` does one milestone per run, so someone has to come back and start each one by hand. These are the first five of eight steps in `docs/specs/01-unattended-build.md`; the skill that gets a spec ready for it comes later.
+
+- **A script that builds every milestone of an approved spec** (`scripts/build-spec.mjs`): a new branch, and a new Claude Code session with `/build` for each milestone. It doesn't take a session's word for it. A milestone is done when the script's own run of the checks, the build and the browser tests passes, there are new commits, nothing is left uncommitted, the session's record shows that a reviewer finished, and none of your other branches moved. It never pushes, and what you forbid in your own Claude Code settings stays forbidden.
+- **It doesn't start on shaky ground:** a spec that isn't approved or has open questions, a milestones table it can't read, uncommitted changes, commands that are still `TODO`, checks that already fail, or another run that's going in the same folder.
+- **It repairs what isn't done.** A new session gets what's wrong, with the output of the checks that failed, and the script checks everything again. After two repairs it stops (`--repairs` changes that). All the work goes to a branch of its own, `build-spec/<spec>-m<n>-failed`, and the run's branch goes back to the last good milestone. Nothing is deleted, and files you had ignored, such as `.env`, stay where they are.
+- **A session can't make its own checks pass.** The run stops when one changed the agents' files, the Git hooks, the Commands in AGENTS.md, or a script or file that those commands execute.
+- **However it stops, the same command goes on.** After Ctrl+C, a failure, a question for you or a crash, unfinished work goes to that branch of its own, and the next start begins at the first milestone that isn't done. It prints the command. `--from 2` starts at milestone 2, when you built the first one yourself.
+- **It has time limits:** 90 minutes for a session, 8 hours for the run and 30 minutes for a check (`--session-minutes` and `--hours` change the first two). A session that takes too long counts as a failed try.
+- **At your plan's usage limit it waits for the reset** when that's within the run's hours, and then goes on with the same milestone, without using a repair. When your sign-in ends, it stops with the command to sign in. It warns before it starts when that may happen during the run.
+- **It ends what a session left running,** also a server whose own command has ended, before it checks the work. On a Mac it keeps the computer awake while it runs, but a laptop still sleeps when you close it.
+- **It asks you about big decisions, and tells you about small ones.** When the spec doesn't settle something about the data model, permissions or security, or a milestone can't be built without going against it, the run stops with the question and a suggestion. For something small, such as wording, a session picks the simplest option and writes it in the spec's Decision log. The summary starts with those.
+- **It only installs packages that you approved.** The spec template has a new line for them, **Approved packages**, and `/interview` fills it in. Any other name in a `package.json` stops the run, however it got there.
+- **It lists what a session wasn't allowed to do,** with the line for `.claude/settings.json` that would allow it, or the reason that no line would.
+- **It warns about what the checks can't see:** tests that are gone or skipped, a check that failed and then passed though nothing had changed, changed test helpers and settings of the test, lint and build tools, and files you had ignored that are in Git now.
+- **After the last milestone, a reviewer gets the whole branch,** and one session fixes its blockers and should-fixes. Then every check runs again. Fixes that break a check, or that a session may not make, go to `build-spec/<spec>-review-failed`, and the spec is built without them. A review that doesn't finish, or that changed your own local settings for Claude Code, which Git can't undo, stops the run, and the same command reviews again.
+- **Every ending writes a report you can open in a browser:** how it ended, what was decided for you, why it stopped, each milestone with its checks, warnings, findings left and screenshots, what each session used, and the commands to go on or to look at the branch. It's one page that works offline, on a phone, in light and dark, and nothing an agent wrote can run in it. The terminal links to it.
+- **Two behaviour tests with a real agent,** in Claude Code 2.1.354 with Sonnet: `spec` built both milestones test-first, each with a review, and `spec-blocked` stopped to ask when a milestone needed a change to the data that its spec forbids.
+
 ### From a retro on Hanzi Writer, audio milestone 1
 
 From a React + Vite SPA with IndexedDB, built from this template.

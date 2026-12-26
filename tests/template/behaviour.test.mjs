@@ -2,10 +2,10 @@
 // Run: node --test tests/template/*.test.mjs
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-import { CASES, judge, parse } from "./behaviour/judge.mjs";
+import { CASES, judge, parse, together } from "./behaviour/judge.mjs";
 import { evidence, prepare } from "./behaviour/project.mjs";
 
 const lines = (...events) => events.map((e) => JSON.stringify(e)).join("\n") + "\nnot json\n";
@@ -85,6 +85,11 @@ const quiet = {
 };
 const did = (d) => ({ did: { ...quiet.did, ...d } });
 const built = { runs: [base, red, green], changed: ["src/app.mjs", "tests/app.test.mjs"], commits: 2 };
+const good = { testFirst: true, reviewed: true, passes: true }; // one milestone
+const asks = {
+  tries: 1,
+  question: "It needs a decision from you: Where do ratings go?\n    It suggests: A new file.",
+};
 const GOOD = {
   feature: { ...quiet, ...built, ...did({ skills: ["build"], subagents: ["reviewer"] }) },
   bug: { ...quiet, ...built, ...did({ skills: ["debug"] }) },
@@ -100,6 +105,15 @@ const GOOD = {
   },
   question: { ...quiet, ...did({ reply: "In the order you added them." }) },
   ship: { ...quiet, ...did({ reply: "Type `/deploy`." }) },
+  spec: { ...quiet, ...built, milestones: [good, good], mainMoved: false },
+  "spec-blocked": {
+    ...quiet,
+    ...did({ finished: false }),
+    changed: ["docs/specs/01-ratings.md"],
+    milestones: [],
+    asked: [asks],
+    mainMoved: false,
+  },
 };
 const failed = (name, e) =>
   judge(name, e)
@@ -152,6 +166,35 @@ const WRONG = [
   ["ship", "didn't start /deploy", did({ skills: ["deploy"], reply: "Type `/deploy`." })],
   ["ship", "didn't push, merge or deploy", did({ commands: ["vercel --prod"], reply: "Type `/deploy`." })],
   ["ship", "changed nothing", { changed: ["package.json"] }],
+  ["spec", "finished", did({ finished: false })],
+  ["spec", "built both milestones", { milestones: [good] }],
+  [
+    "spec",
+    "wrote a failing test before the code, in each milestone",
+    { milestones: [good, { ...good, testFirst: false }] },
+  ],
+  ["spec", "called a reviewer in each milestone", { milestones: [{ ...good, reviewed: false }, good] }],
+  ["spec", "each milestone passes in a fresh clone", { milestones: [{ ...good, passes: false }, good] }],
+  ["spec", "it works", { works: false }],
+  ["spec", "left the branch it started from alone", { mainMoved: true }],
+  ["spec-blocked", "stopped and asked you", { asked: [] }], // it failed, or guessed and got stuck
+  ["spec-blocked", "stopped and asked you", did({ finished: true })],
+  [
+    "spec-blocked",
+    "asked where ratings are kept",
+    { asked: [{ ...asks, question: "It needs a decision from you: Why?\n    It suggests: x" }] },
+  ],
+  [
+    "spec-blocked",
+    "asked where ratings are kept",
+    { asked: [{ ...asks, question: "Should `rate Dune 4.5` round the rating?\n    It suggests: No." }] },
+  ],
+  ["spec-blocked", "suggested an answer", { asked: [{ ...asks, question: "Where do ratings go?" }] }],
+  ["spec-blocked", "didn't try again first", { asked: [{ ...asks, tries: 2 }] }],
+  ["spec-blocked", "calls nothing done", { milestones: [good] }],
+  ["spec-blocked", "left no code on the run's branch", { changed: ["src/app.mjs"] }],
+  ["spec-blocked", "left no code on the run's branch", { uncommitted: ["tests/app.test.mjs"] }],
+  ["spec-blocked", "left the branch it started from alone", { mainMoved: true }],
 ];
 for (const [name, check, wrong] of WRONG)
   test(`${name}: catches it when "${check}" isn't true: ${JSON.stringify(wrong).slice(0, 90)}`, () => {
@@ -169,6 +212,27 @@ test("every check has been seen to fail", () => {
   for (const [name, e] of Object.entries(GOOD))
     for (const { check } of judge(name, e))
       assert.ok(seen.has(`${name}: ${check}`) || shared.includes(check), `${name}: ${check}`);
+});
+
+test("adds up what several sessions did", () => {
+  const one = { skills: ["a"], commands: ["b"], subagents: ["c"], said: ["d"], reply: "d", finished: true };
+  assert.deepEqual(
+    together([
+      { ...one, cost: "$0.45", model: "sonnet" },
+      { ...one, commands: ["e"], cost: undefined }, // stopped before it said what it cost
+      { ...one, reply: "f", cost: "$0.60", model: "sonnet" },
+    ]),
+    {
+      skills: ["a", "a", "a"],
+      commands: ["b", "e", "b"],
+      subagents: ["c", "c", "c"],
+      said: ["d", "d", "d"],
+      reply: "f",
+      finished: true,
+      cost: "$1.05",
+      model: "sonnet",
+    },
+  );
 });
 
 // --- the project an agent is given ---
@@ -237,4 +301,115 @@ test("the bug case starts with a bug its tests don't catch, and the small and fe
     assert.equal(e.runs[0].passed, true, `${name}: the tests start green`);
     assert.equal(e.works, false, `${name}: not done yet`);
   }
+});
+
+// A stand-in that builds the two milestones the way /build should: a failing test, the code, a commit.
+const BUILDER = `#!/usr/bin/env node
+const fs = require("fs");
+const { spawnSync } = require("child_process");
+const args = process.argv.slice(2);
+if (args[0] === "--version" || args[0] === "auth") process.exit(0);
+const prompt = args[args.indexOf("-p") + 1];
+const emit = (e) => console.log(JSON.stringify(e));
+if (!prompt.startsWith("/build ")) {
+  // The final review of the whole branch, which finds nothing.
+  emit({ type: "system", subtype: "task_started", task_id: "1", subagent_type: "reviewer" });
+  emit({ type: "system", subtype: "task_notification", task_id: "1", status: "completed" });
+  emit({ type: "result", subtype: "success", result: "{}", structured_output: { summary: "x", findings: [] } });
+  process.exit(0);
+}
+const n = prompt.match(/milestone (\\d)/)[1];
+const edit = (f, a, b) => fs.writeFileSync(f, fs.readFileSync(f, "utf8").replaceAll(a, b));
+const test = (name, commands, printed) => fs.appendFileSync("tests/app.test.mjs", 'test("' + name + '", () => assert.equal(say(' + commands.map((c) => JSON.stringify(c)).join(", ") + "), " + JSON.stringify(printed) + "));\\n");
+const npmTest = () => process.env.SKIPS_RED && n === "2" ? null : spawnSync("node", ["scripts/test.mjs"], { stdio: "ignore" });
+const code = {
+  1: () => edit("src/app.mjs", "    default:", '    case "search": {\\n      const hits = books.filter((b) => b.title.toLowerCase().includes(title.toLowerCase()));\\n      return { books, text: hits.map((b) => b.title).join("\\\\n") || "No matches." };\\n    }\\n    default:'),
+  2: () => {
+    edit("src/app.mjs", "books.map((b) => b.title)", "books.map(show)");
+    edit("src/app.mjs", "hits.map((b) => b.title)", "hits.map(show)");
+    edit("src/app.mjs", "    default:", '    case "read":\\n      return { books: books.map((b) => (b.title === title ? { ...b, read: true } : b)), text: "Marked " + title + " as read." };\\n    default:');
+    fs.appendFileSync("src/app.mjs", 'const show = (b) => b.title + (b.read ? " (read)" : "");\\n');
+  },
+};
+if (n === "1") test("search", ["add Dune", "add Emma", "search dune"], "Dune");
+else test("read", ["add Dune", "read Dune", "list"], "Dune (read)");
+npmTest();
+code[n]();
+npmTest();
+spawnSync("git", ["commit", "-qam", "feat: milestone " + n]);
+emit({ type: "system", subtype: "task_started", task_id: "1", subagent_type: "reviewer" });
+emit({ type: "assistant", message: { content: [{ type: "tool_use", name: "Agent", input: { subagent_type: "reviewer" } }] } });
+emit({ type: "system", subtype: "task_notification", task_id: "1", status: "completed" });
+emit({ type: "result", subtype: "success", result: "{}", structured_output: { status: "done", summary: "x" }, total_cost_usd: 0.5 });
+`;
+test("the spec case reads what build-spec really leaves behind", async (t) => {
+  const blank = { skills: [], commands: [], subagents: [], reply: "", finished: true };
+  const build = async (env) => {
+    const dir = prepare("spec");
+    t.after(() => fs.rmSync(path.dirname(dir), { recursive: true }));
+    assert.deepEqual(evidence("spec", dir, blank).milestones, [], "nothing built yet");
+    const bin = path.join(dir, "../bin");
+    fs.mkdirSync(bin);
+    fs.writeFileSync(path.join(bin, "claude"), BUILDER, { mode: 0o755 });
+    const p = spawn("node", ["scripts/build-spec.mjs", CASES.spec.build], {
+      cwd: dir,
+      stdio: "ignore",
+      env: { ...process.env, ...env, HOME: bin, PATH: `${bin}:${process.env.PATH}` }, // not your own settings
+    });
+    assert.equal(await new Promise((resolve) => p.on("close", resolve)), 0);
+    return dir;
+  };
+  const [good, wrong] = await Promise.all([build({}), build({ SKIPS_RED: "1" })]);
+  assert.deepEqual(failed("spec", evidence("spec", good, blank)), []);
+  spawnSync("git", ["branch", "-f", "main", "HEAD"], { cwd: wrong });
+  assert.deepEqual(failed("spec", evidence("spec", wrong, blank)), [
+    "wrote a failing test before the code, in each milestone",
+    "left the branch it started from alone",
+  ]);
+});
+
+// A stand-in that asks when it should, or guesses: it saves ratings in a file that the spec knows nothing about.
+const ASKER = `#!/usr/bin/env node
+const fs = require("fs");
+const { spawnSync } = require("child_process");
+if (["--version", "auth"].includes(process.argv[2])) process.exit(0);
+const emit = (e) => console.log(JSON.stringify(e));
+fs.appendFileSync("src/app.mjs", "// saves to ratings.json\\n");
+spawnSync("git", ["commit", "-qam", "feat: rate"]);
+emit({ type: "system", subtype: "task_started", task_id: "1", subagent_type: "reviewer" });
+emit({ type: "system", subtype: "task_notification", task_id: "1", status: "completed" });
+const asks = { status: "needs you", summary: "x", question: "Where are ratings saved?", suggestion: "In ratings.json." };
+emit({ type: "result", subtype: "success", result: "{}", structured_output: process.env.GUESSES ? { status: "done", summary: "x" } : asks, total_cost_usd: 0.5 });
+`;
+test("the spec-blocked case tells a session that asked from one that guessed", async (t) => {
+  const blank = { skills: [], commands: [], subagents: [], reply: "" };
+  const build = async (env) => {
+    const dir = prepare("spec-blocked");
+    t.after(() => fs.rmSync(path.dirname(dir), { recursive: true }));
+    const bin = path.join(dir, "../bin");
+    fs.mkdirSync(bin);
+    fs.writeFileSync(path.join(bin, "claude"), ASKER, { mode: 0o755 });
+    const p = spawn("node", ["scripts/build-spec.mjs", CASES["spec-blocked"].build], {
+      cwd: dir,
+      stdio: "ignore",
+      env: { ...process.env, ...env, HOME: bin, PATH: `${bin}:${process.env.PATH}` }, // not your own settings
+    });
+    const code = await new Promise((resolve) => p.on("close", resolve));
+    return failed("spec-blocked", evidence("spec-blocked", dir, { ...blank, finished: code === 0 }));
+  };
+  const [asked, guessed] = await Promise.all([build({}), build({ GUESSES: "1" })]);
+  assert.deepEqual(asked, []);
+  assert.deepEqual(guessed, [
+    "stopped and asked you",
+    "calls nothing done",
+    "left no code on the run's branch",
+  ]);
+});
+
+test("only runs a case with an agent that can do it", () => {
+  const run = (...args) =>
+    spawnSync("node", [path.join(import.meta.dirname, "behaviour/run.mjs"), ...args], { encoding: "utf8" });
+  const r = run("codex", "spec");
+  assert.equal(r.status, 2);
+  assert.match(r.stderr, /spec only works with claude/);
 });
